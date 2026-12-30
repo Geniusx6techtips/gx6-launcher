@@ -158,6 +158,22 @@ fun main() {
         safe.iconPackPkg == "" && !safe.wallpaperBlur && safe.badgeStyle == "off" && safe.widgetIds.isEmpty())
     check("crash summary", Core.crashSummary("1.0.2", "render", "boom").contains("1.0.2"))
 
+
+    // v1.1 professional layout defaults + one-time migration
+    val fresh = LauncherState()
+    check("v1.1 defaults clear wallpaper", fresh.wallpaperDim == 0 && !fresh.wallpaperBlur)
+    check("v1.1 defaults normal icons", fresh.iconSizeDp in 56..60 && fresh.columns == 4 && fresh.labelSizeSp == 12)
+    check("v1.1 defaults dock/search", fresh.dockStyle == "floating" && !fresh.dockLabels && fresh.searchBarStyle == "pill")
+    val old = LauncherState(wallpaperDim = 35, iconSizeDp = 76, columns = 6, labelSizeSp = 18,
+        dockStyle = "bar", dockLabels = true, designVersion = 0)
+    Core.addToHome(old, "a/.A"); old.dock.add("b/.B")
+    check("v1.1 migration runs once", Core.migrateDesign(old) && !Core.migrateDesign(old))
+    check("v1.1 migration sane defaults", old.wallpaperDim == 0 && old.iconSizeDp == 58 &&
+        old.columns == 4 && old.labelSizeSp == 12 && old.dockStyle == "floating" && !old.dockLabels)
+    check("v1.1 migration keeps layout", old.home.size == 1 && old.dock == mutableListOf("b/.B"))
+    val migBack = Core.fromJson(Core.toJson(old))
+    check("v1.1 designVersion round-trip", migBack != null && migBack.designVersion == 2 && migBack.wallpaperDim == 0)
+
     println("RESULT passed=$passed failed=$failed")
     if (failed > 0) kotlin.system.exitProcess(1)
     println("ALL TESTS PASSED")

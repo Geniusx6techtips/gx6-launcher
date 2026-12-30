@@ -28,7 +28,7 @@ data class LauncherState(
     var columns: Int = 4,
     var rows: Int = 5,
     var dockCount: Int = 4,
-    var iconSizeDp: Int = 56,
+    var iconSizeDp: Int = 58,
     var iconShape: String = "squircle", // squircle|circle|rounded|square|teardrop
     var showLabels: Boolean = true,
     var theme: String = "system",       // system|light|dark
@@ -60,7 +60,7 @@ data class LauncherState(
     var gridPaddingDp: Int = 16,
     var dockStyle: String = "floating",          // floating|bar|minimal|hidden
     var dockLabels: Boolean = false,
-    var dockBlur: Boolean = false,               // translucent/blurred dock (heavy-ish, off default)
+    var dockBlur: Boolean = true,               // translucent/blurred dock (heavy-ish, off default)
     var drawerStyle: String = "grid",            // grid|list
     var drawerColumns: Int = 0,                  // 0 = follow home columns
     var drawerTabs: Boolean = true,
@@ -68,7 +68,7 @@ data class LauncherState(
     var folderStyle: String = "preview",         // preview|solid|outline
     var folderColumns: Int = 4,
     var searchBarStyle: String = "pill",         // pill|bar|minimal|hidden
-    var wallpaperDim: Int = 35,                  // 0..80 scrim strength
+    var wallpaperDim: Int = 0,                  // 0..80 scrim strength
     var wallpaperBlur: Boolean = false,          // Android 12+ window blur behind (off default)
     var iconPackPkg: String = "",                // "" = system icons
     // --- per-area icon sizes (0 = follow iconSizeDp) ---
@@ -85,7 +85,7 @@ data class LauncherState(
     var twoFingerDownAction: String = "shade",
     // --- cards / badges / search ---
     var showClockCard: Boolean = true,
-    var showBatteryCard: Boolean = true,
+    var showBatteryCard: Boolean = false,
     var showWeatherCard: Boolean = false,
     var weatherCity: String = "",
     var showCalendarCard: Boolean = false,
@@ -107,7 +107,8 @@ data class LauncherState(
     var autoBackup: Boolean = true,
     var backupSchedule: String = "on-change",    // on-change|daily|weekly|off (checked on open; no background service)
     var lastAutoBackup: Long = 0,
-    var wizardDone: Boolean = false
+    var wizardDone: Boolean = false,
+    var designVersion: Int = 2 // 2 = v1.1 professional home layout
 ) {
     fun folder(id: String): Folder? = folders.firstOrNull { it.id == id }
     fun capacity(): Int = columns * rows
@@ -317,7 +318,7 @@ object Core {
         n("iconSizeDp", s.iconSizeDp); str("iconShape", s.iconShape)
         n("showLabels", s.showLabels); str("theme", s.theme)
         n("showServiceCards", s.showServiceCards); n("doubleTapLock", s.doubleTapLock)
-        n("tipsSeen", s.tipsSeen); n("seeded", s.seeded); n("wizardDone", s.wizardDone)
+        n("tipsSeen", s.tipsSeen); n("seeded", s.seeded); n("wizardDone", s.wizardDone); n("designVersion", s.designVersion)
         n("pageCount", s.pageCount); n("currentPage", s.currentPage); n("dockPage", s.dockPage)
         n("infiniteScroll", s.infiniteScroll); n("lockLayout", s.lockLayout)
         str("accent", s.accent); str("customAccent", s.customAccent)
@@ -378,11 +379,12 @@ object Core {
         fun bool(k: String, d: Boolean) = (root[k] as? Boolean) ?: d
         fun str(k: String, d: String) = (root[k] as? String) ?: d
         s.columns = int("columns", 4); s.rows = int("rows", 5); s.dockCount = int("dockCount", 4)
-        s.iconSizeDp = int("iconSizeDp", 56); s.iconShape = str("iconShape", "squircle")
+        s.iconSizeDp = int("iconSizeDp", 58); s.iconShape = str("iconShape", "squircle")
         s.showLabels = bool("showLabels", true); s.theme = str("theme", "system")
         s.showServiceCards = bool("showServiceCards", true); s.doubleTapLock = bool("doubleTapLock", true)
         s.tipsSeen = bool("tipsSeen", false); s.seeded = bool("seeded", false)
         s.wizardDone = bool("wizardDone", s.seeded)
+        s.designVersion = int("designVersion", 0)
         s.pageCount = int("pageCount", 3); s.currentPage = int("currentPage", 0); s.dockPage = int("dockPage", 0)
         s.infiniteScroll = bool("infiniteScroll", false); s.lockLayout = bool("lockLayout", false)
         s.accent = str("accent", "red"); s.customAccent = str("customAccent", "#D81F26")
@@ -390,11 +392,11 @@ object Core {
         s.fontFamily = str("fontFamily", "sans"); s.labelSizeSp = int("labelSizeSp", 12)
         s.labelBold = bool("labelBold", false); s.labelShadow = bool("labelShadow", true)
         s.gridPaddingDp = int("gridPaddingDp", 16); s.dockStyle = str("dockStyle", "floating")
-        s.dockLabels = bool("dockLabels", false); s.dockBlur = bool("dockBlur", false)
+        s.dockLabels = bool("dockLabels", false); s.dockBlur = bool("dockBlur", true)
         s.drawerStyle = str("drawerStyle", "grid"); s.drawerColumns = int("drawerColumns", 0)
         s.drawerTabs = bool("drawerTabs", true); s.drawerSort = str("drawerSort", "alpha")
         s.folderStyle = str("folderStyle", "preview"); s.folderColumns = int("folderColumns", 4)
-        s.searchBarStyle = str("searchBarStyle", "pill"); s.wallpaperDim = int("wallpaperDim", 35)
+        s.searchBarStyle = str("searchBarStyle", "pill"); s.wallpaperDim = int("wallpaperDim", 0)
         s.wallpaperBlur = bool("wallpaperBlur", false); s.iconPackPkg = str("iconPackPkg", "")
         s.dockIconSizeDp = int("dockIconSizeDp", 0); s.drawerIconSizeDp = int("drawerIconSizeDp", 0)
         s.folderIconSizeDp = int("folderIconSizeDp", 0)
@@ -403,7 +405,7 @@ object Core {
         s.pinchInAction = str("pinchInAction", "library"); s.pinchOutAction = str("pinchOutAction", "edit")
         s.twoFingerUpAction = str("twoFingerUpAction", "settings")
         s.twoFingerDownAction = str("twoFingerDownAction", "shade")
-        s.showClockCard = bool("showClockCard", true); s.showBatteryCard = bool("showBatteryCard", true)
+        s.showClockCard = bool("showClockCard", true); s.showBatteryCard = bool("showBatteryCard", false)
         s.showWeatherCard = bool("showWeatherCard", false); s.weatherCity = str("weatherCity", "")
         s.showCalendarCard = bool("showCalendarCard", false); s.showQuickToggles = bool("showQuickToggles", false)
         s.badgeStyle = str("badgeStyle", "dot"); s.searchContacts = bool("searchContacts", false)
@@ -583,6 +585,26 @@ object Core {
         s.pageCount = maxOf(s.pageCount, (maxPage + 1).coerceIn(1, 5))
         s.currentPage = 0; s.seeded = true
         clampState(s)
+    }
+
+    /** One-time v1.1 design migration: existing installs get the clean
+     *  professional defaults (clear wallpaper, normal icons/labels, slim
+     *  dock/search) while keeping their apps, folders, pages and themes. */
+    fun migrateDesign(s: LauncherState): Boolean {
+        if (s.designVersion >= 2) return false
+        s.wallpaperDim = 0
+        s.wallpaperBlur = false
+        if (s.iconSizeDp !in 48..64) s.iconSizeDp = 58
+        if (s.dockIconSizeDp != 0 && s.dockIconSizeDp !in 44..62) s.dockIconSizeDp = 54
+        s.labelSizeSp = 12; s.labelShadow = true
+        s.gridPaddingDp = 16
+        if (s.columns !in 4..5) s.columns = 4
+        s.dockStyle = "floating"; s.dockLabels = false; s.dockBlur = true
+        if (s.searchBarStyle == "bar") s.searchBarStyle = "pill"
+        s.showBatteryCard = false
+        s.designVersion = 2
+        clampState(s)
+        return true
     }
 
     /** State with every optional/crash-prone feature off; used by safe mode. */

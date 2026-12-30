@@ -2,6 +2,20 @@
 
 Created by **GeniusX6 (Adhip Pandey)**. Free and unlimited.
 
+## 1.1.0 — 31 Dec 2026
+
+Professional home redesign after real-device feedback ("so bad layout").
+Clear wallpaper by default (white wash removed; dim is now opt-in only),
+normal-size icons (58dp, 4-column grid), 12sp white labels with shadow,
+slim "Search apps" pill, elegant slim clock/date, frosted translucent
+dock pill with no label, tiny page dots only. Removed: giant bottom
+Apps/Library/Edit/Settings button bar, giant page arrow buttons and the
+Dock label button. Swipe up for all apps, swipe past the last page for
+app library, long-press empty space for edit/widgets/wallpaper/settings.
+Existing installs get a one-time design migration to the sane defaults
+while keeping their apps, folders, pages and themes. All customisation,
+backup/restore, layout copy and safe mode kept.
+
 ## 1.0.2 — 31 Dec 2026
 
 Crash fix. Aura GX6 closed on open on a Samsung S26 Ultra

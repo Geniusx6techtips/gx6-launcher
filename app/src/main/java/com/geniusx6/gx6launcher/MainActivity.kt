@@ -79,7 +79,7 @@ data class AppEntry(val key: String, val label: String, val pkg: String, val cls
 
 class MainActivity : Activity() {
     companion object {
-        const val VERSION = "1.0.2"
+        const val VERSION = "1.1.0"
         const val REPO = "Geniusx6techtips/gx6-launcher"
         private const val REQ_BIND_WIDGET = 41
         private const val REQ_CONFIG_WIDGET = 42
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         private const val REQ_HOME_ROLE = 45
         private const val REQ_IMPORT_FOREIGN = 46
         private const val REQ_PERM = 47
-        const val WHATS_NEW = "Aura GX6 1.0.2 — crash fix: safe-mode fallback home, crash log in Settings (view/share), every optional startup feature guarded so one bad icon/widget/card cannot close the launcher.\nAura GX6 1.0.1 — Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so the app installs clean. Core launcher unchanged.\nAura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
+        const val WHATS_NEW = "Aura GX6 1.1.0 — professional home redesign: clear wallpaper (no white wash), normal-size icons, slim search, elegant clock, frosted dock, tiny page dots. Bottom button bar, page arrows and Dock label removed — swipe up for apps, swipe past last page for library, long-press empty space for edit/settings.\nAura GX6 1.0.2 — crash fix: safe-mode fallback home, crash log in Settings (view/share), every optional startup feature guarded so one bad icon/widget/card cannot close the launcher.\nAura GX6 1.0.1 — Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so the app installs clean. Core launcher unchanged.\nAura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
             "• Copy your old launcher layout where Android allows (setup wizard,\n" +
             "  permitted favorites, or import its exported backup file)\n" +
             "• Multi-page home + dock pages, large/small folders, app library\n" +
@@ -96,7 +96,7 @@ class MainActivity : Activity() {
             "  shapes + icon packs, fonts, dock/drawer/folder styles\n" +
             "• Icon resize per area (home/dock/drawer/folder), grid, padding, labels\n" +
             "• Gestures: swipe, double-tap, pinch, two-finger, per-icon swipe\n" +
-            "• Drawer tabs, recent/frequent, search apps/contacts/settings/actions\n" +
+            "• Drawer tabs, recent/frequent, search apps/settings/actions\n" +
             "• Widgets with resize + stack, badges/dots, lock layout, hide/rename,\n" +
             "  custom icons, app shortcuts, quick toggles, clock/weather/calendar cards\n" +
             "• Full backup/restore + auto backup, share and restore points\n" +
@@ -164,6 +164,8 @@ class MainActivity : Activity() {
         return if (bold) Typeface.create(family, Typeface.BOLD) else family
     }
     private val cGreen get() = if (dark) Color.parseColor("#22C55E") else Color.parseColor("#15803D")
+    // Home sits on the wallpaper: white labels + shadow read on any photo.
+    private val cHomeText get() = Color.WHITE
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -185,6 +187,7 @@ class MainActivity : Activity() {
         try { state = loadState() } catch (t: Throwable) {
             logCrash("loadState", t); state = LauncherState()
         }
+        try { if (Core.migrateDesign(state)) save() } catch (t: Throwable) { logCrash("migrateDesign", t) }
         try { Core.clampState(state) } catch (t: Throwable) {
             logCrash("clampState", t); state = LauncherState()
         }
@@ -597,7 +600,7 @@ class MainActivity : Activity() {
         clockTick = null
         try {
             root.removeAllViews()
-            try { window.statusBarColor = Color.TRANSPARENT } catch (t: Throwable) {}
+            try { window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT } catch (t: Throwable) {}
             if (safeMode && screen == "home") renderSafeHome()
             else when (screen) {
                 "drawer" -> renderDrawer()
@@ -705,9 +708,11 @@ class MainActivity : Activity() {
     }
 
     // ---------- HOME ----------
+    // v1.1 professional layout: clear wallpaper, normal icons, slim search,
+    // small clock, tiny page dots, frosted dock. No bottom button bar, no
+    // page arrows, no Dock label. Swipe up = apps, swipe past last page =
+    // library, long-press empty space = edit/settings menu.
     private fun renderHome() {
-        // Wallpaper shows through (windowShowWallpaper) with a dim scrim
-        // so labels stay readable on any wallpaper, light or dark.
         try {
             if (Build.VERSION.SDK_INT >= 31) {
                 if (state.wallpaperBlur) {
@@ -716,39 +721,54 @@ class MainActivity : Activity() {
                 } else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             }
         } catch (e: Exception) {}
-        val alpha = (state.wallpaperDim * 255 / 100).coerceIn(0, 220)
-        val scrim = View(this).apply {
-            setBackgroundColor(if (dark) Color.argb(alpha, 7, 10, 18) else Color.argb(alpha, 247, 248, 250))
+        // Scrim only when the user explicitly sets wallpaper dim (default 0:
+        // wallpaper stays clear, no white wash).
+        if (state.wallpaperDim > 0) {
+            val alpha = (state.wallpaperDim * 255 / 100).coerceIn(0, 220)
+            val scrim = View(this).apply { setBackgroundColor(Color.argb(alpha, 0, 0, 0)) }
+            root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         }
-        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(state.gridPaddingDp), dp(36), dp(state.gridPaddingDp), dp(12))
+            setPadding(dp(state.gridPaddingDp), dp(40), dp(state.gridPaddingDp), dp(14))
         }
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
 
         if (editMode) {
-            val bar = card()
-            bar.addView(text("Edit home screen — page ${state.currentPage + 1} of ${state.pageCount}", 17f, cText, true))
-            bar.addView(text(
-                if (state.lockLayout) "Layout is locked in Settings — unlock to rearrange."
-                else "Drag icons to rearrange. Long-press an icon for options. Tap Done when finished.",
-                13f, cSub))
-            bar.addView(spacer(8))
-            bar.addView(row(
-                button("Widgets") { showWidgetPicker() },
-                button("Wallpaper") { pickWallpaper() },
-                button("Done", primary = true) { editMode = false; render() }
-            ))
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg(Color.argb(150, 10, 14, 22), 20, null)
+                setPadding(dp(14), dp(8), dp(8), dp(8))
+            }
+            bar.addView(text("Edit · page ${state.currentPage + 1}/${state.pageCount}", 14f, Color.WHITE, true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            fun small(label: String, primary: Boolean = false, action: () -> Unit) =
+                text(label, 14f, if (primary) Color.WHITE else Color.parseColor("#D7DEE8"), primary).apply {
+                    gravity = Gravity.CENTER; minHeight = dp(40)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    if (primary) background = roundedBg(cRed, 14)
+                    isClickable = true; isFocusable = true; contentDescription = label
+                    setOnClickListener { action() }
+                }
+            bar.addView(small("Widgets") { showWidgetPicker() })
+            bar.addView(small("Wallpaper") { pickWallpaper() })
+            bar.addView(small("Done", primary = true) { editMode = false; render() })
             page.addView(bar); page.addView(spacer(10))
+            if (state.lockLayout) {
+                page.addView(text("Layout is locked in Settings — unlock to rearrange.", 13f, cHomeText).apply {
+                    setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                })
+                page.addView(spacer(6))
+            }
         } else {
-            if (state.searchBarStyle != "hidden") optionalSection("search", page) { searchBar() }
             if (state.showServiceCards) optionalSection("serviceCards", page) { serviceCards() }
+            if (state.searchBarStyle != "hidden") optionalSection("search", page) { searchBar() }
             if (state.showQuickToggles) optionalSection("quickToggles", page) { quickToggles() }
         }
 
-        // Widgets (optionally stacked: one visible, tap ‹ › to flip)
+        // Widgets (optionally stacked: one visible, tap to flip in widget menu)
         val wm = widgetManager; val wh = widgetHost
         val widgetIds = if (wm == null || wh == null) emptyList() else state.widgetIds.filter { id ->
             try { wm.getAppWidgetInfo(id) != null } catch (t: Throwable) { logCrash("widgetInfo", t); false }
@@ -776,24 +796,22 @@ class MainActivity : Activity() {
                 wcol.addView(wrap); wcol.addView(spacer(8))
             }
             if (state.widgetStack && widgetIds.size > 1) {
-                wcol.addView(row(
-                    button("‹ Widget") {
-                        state.widgetStackIndex =
-                            (state.widgetStackIndex - 1 + widgetIds.size) % widgetIds.size
-                        save(); render()
-                    },
-                    button("Widget ${state.widgetStackIndex + 1} of ${widgetIds.size}") { widgetMenu(widgetIds[state.widgetStackIndex]) },
-                    button("Widget ›") {
+                val flip = text("Widget ${state.widgetStackIndex + 1} of ${widgetIds.size} — tap for next", 12f, cHomeText).apply {
+                    gravity = Gravity.CENTER; minHeight = dp(36)
+                    setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                    isClickable = true; isFocusable = true
+                    setOnClickListener {
                         state.widgetStackIndex = (state.widgetStackIndex + 1) % widgetIds.size
                         save(); render()
                     }
-                ))
-                wcol.addView(spacer(8))
+                    setOnLongClickListener { widgetMenu(widgetIds[state.widgetStackIndex]); true }
+                }
+                wcol.addView(flip); wcol.addView(spacer(6))
             }
             page.addView(wcol)
         }
 
-        // Grid for the current page (scrolls if rows x icon size exceed screen)
+        // Grid for the current page
         val scroll = ScrollView(this)
         val grid = GridLayout(this).apply { columnCount = state.columns }
         val items = state.home.withIndex().filter { it.value.page == state.currentPage }
@@ -807,41 +825,52 @@ class MainActivity : Activity() {
                 width = 0; height = ViewGroup.LayoutParams.WRAP_CONTENT
                 columnSpec = GridLayout.spec(GridLayout.UNDEFINED, if (large) 2 else 1, 1f)
                 if (large) rowSpec = GridLayout.spec(GridLayout.UNDEFINED, 2, 1f)
-                setMargins(dp(2), dp(4), dp(2), dp(4))
+                setMargins(dp(2), dp(6), dp(2), dp(6))
             }
             grid.addView(cell, lp)
         }
         if (items.isEmpty()) {
-            val empty = card()
-            empty.addView(text("Page ${state.currentPage + 1} is empty", 17f, cText, true))
-            empty.addView(text("Swipe up for all apps, long-press one and choose Add to home. Swipe sideways for other pages.", 14f, cSub))
-            empty.addView(spacer(8)); empty.addView(button("Open app drawer", primary = true) { screen = "drawer"; render() })
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(24), dp(48), dp(24), dp(24))
+            }
+            empty.addView(text("Swipe up for all apps", 16f, cHomeText, true).apply {
+                gravity = Gravity.CENTER; setShadowLayer(4f, 0f, 1f, Color.BLACK)
+            })
+            empty.addView(text("Long-press an app and choose Add to home.", 13f, cHomeText).apply {
+                gravity = Gravity.CENTER; setShadowLayer(4f, 0f, 1f, Color.BLACK)
+            })
             scroll.addView(empty)
         } else scroll.addView(grid)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Page indicator
+        // Tiny page dots only (swipe to change page, tap dots for page menu)
         if (state.pageCount > 1) {
-            val dots = (0 until state.pageCount).joinToString(" ") { if (it == state.currentPage) "●" else "○" }
-            val indicator = row(
-                button("‹") { changePage(-1) },
-                button(dots) { pageMenu() },
-                button("›") { changePage(1) }
-            )
-            page.addView(indicator); page.addView(spacer(6))
+            val dots = (0 until state.pageCount).joinToString("  ") { if (it == state.currentPage) "●" else "○" }
+            val indicator = text(dots, 10f, cHomeText).apply {
+                gravity = Gravity.CENTER; minHeight = dp(28)
+                setPadding(dp(12), dp(6), dp(12), dp(2))
+                setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                contentDescription = "Page ${state.currentPage + 1} of ${state.pageCount}. Swipe sideways for pages, tap for page options."
+                isClickable = true; isFocusable = true
+                setOnClickListener { pageMenu() }
+            }
+            page.addView(indicator)
         }
 
-        // Dock (two pages: dock + dockExtra; tap the dots / swipe to flip)
+        // Frosted dock pill, normal icons, no label
         if (state.dockStyle != "hidden") {
             val dockKeys = if (state.dockPage == 1) state.dockExtra else state.dock
-            val dockAlpha = when (state.dockStyle) { "minimal" -> 60; "bar" -> 235; else -> if (dark) 170 else 215 }
+            val dockFill = when (state.dockStyle) {
+                "minimal" -> Color.argb(45, 0, 0, 0)
+                "bar" -> Color.argb(200, 10, 14, 22)
+                else -> if (dark) Color.argb(105, 16, 22, 34) else Color.argb(115, 255, 255, 255)
+            }
             val dockBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-                background = roundedBg(
-                    Color.argb(dockAlpha, Color.red(cCard), Color.green(cCard), Color.blue(cCard)),
-                    if (state.dockStyle == "bar") 6 else 26, cStroke)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                contentDescription = "Dock page ${state.dockPage + 1}. Long-press to flip dock page."
+                background = roundedBg(dockFill, if (state.dockStyle == "bar") 18 else 30, null)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                contentDescription = "Dock. Long-press to flip dock page."
                 setOnLongClickListener { flipDock(); true }
             }
             if (state.dockBlur && Build.VERSION.SDK_INT >= 31) {
@@ -858,36 +887,51 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
             if (dockKeys.isEmpty())
-                dockBar.addView(text("Dock page ${state.dockPage + 1} empty — long-press an app, Add to dock", 13f, cSub))
-            page.addView(spacer(8)); page.addView(dockBar)
-            val flip = button(if (state.dockPage == 0) "Dock ● ○" else "Dock ○ ●") { flipDock() }
-            flip.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
-            val flipWrap = LinearLayout(this).apply { gravity = Gravity.CENTER_HORIZONTAL; addView(flip) }
-            page.addView(flipWrap)
+                dockBar.addView(text("Long-press an app → Add to dock", 13f, cHomeText).apply {
+                    setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                })
+            page.addView(dockBar)
+            if (state.dockExtra.isNotEmpty()) {
+                val flip = text(if (state.dockPage == 0) "●  ○" else "○  ●", 8f, cHomeText).apply {
+                    gravity = Gravity.CENTER; minHeight = dp(24)
+                    setPadding(dp(12), dp(4), dp(12), 0)
+                    setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                    contentDescription = "Dock page ${state.dockPage + 1} of 2. Tap to flip."
+                    isClickable = true; isFocusable = true
+                    setOnClickListener { flipDock() }
+                }
+                page.addView(flip)
+            }
         }
-
-        page.addView(spacer(4))
-        page.addView(row(
-            button("Apps") { screen = "drawer"; render() },
-            button("Library") { screen = "library"; render() },
-            button(if (editMode) "Done" else "Edit") {
-                if (state.lockLayout && !editMode) toast("Layout is locked — unlock in Settings")
-                else { editMode = !editMode; render() }
-            },
-            button("Settings") { screen = "settings"; render() }
-        ))
 
         try { attachHomeGestures(page) } catch (t: Throwable) { logCrash("homeGestures", t) }
     }
 
+    /** Long-press empty home space: the one professional menu. */
+    private fun homeMenu() {
+        val options = arrayOf("Edit home screen", "Add a widget", "Wallpaper",
+            "App library", "All apps", "Home pages", "Aura GX6 settings")
+        AlertDialog.Builder(this).setTitle("Aura GX6").setItems(options) { _, i ->
+            when (i) {
+                0 -> if (state.lockLayout) toast("Layout is locked — unlock in Settings") else enterEdit()
+                1 -> showWidgetPicker()
+                2 -> pickWallpaper()
+                3 -> { screen = "library"; render() }
+                4 -> { screen = "drawer"; render() }
+                5 -> pageMenu()
+                6 -> { screen = "settings"; render() }
+            }
+        }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun searchBar(): View {
-        val radius = when (state.searchBarStyle) { "bar" -> 8; "minimal" -> 4; else -> 28 }
-        val bar = text("Search apps, contacts, settings…", 15f, cSub).apply {
+        val radius = when (state.searchBarStyle) { "bar" -> 14; "minimal" -> 10; else -> 24 }
+        val bar = text("Search apps", 14f, if (dark) Color.parseColor("#C7D0DD") else Color.parseColor("#334155")).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(Color.argb(if (dark) 170 else 220,
-                Color.red(cCard), Color.green(cCard), Color.blue(cCard)), radius, cStroke)
-            setPadding(dp(18), dp(12), dp(18), dp(12)); minHeight = dp(52)
-            contentDescription = "Search apps, contacts, settings and actions"
+            background = roundedBg(
+                if (dark) Color.argb(105, 16, 22, 34) else Color.argb(150, 255, 255, 255), radius, null)
+            setPadding(dp(18), dp(10), dp(18), dp(10)); minHeight = dp(44)
+            contentDescription = "Search apps"
             isClickable = true; isFocusable = true
             setOnClickListener { drawerFocusSearch = true; screen = "drawer"; render() }
         }
@@ -985,103 +1029,86 @@ class MainActivity : Activity() {
     private fun enterEdit() { editMode = true; render(); toast("Edit mode: drag to rearrange, long-press for options") }
 
     private fun serviceCards(): View {
-        // Original GX service cards: clock/date, battery, weather, calendar, shortcuts.
-        val cards = mutableListOf<View>()
-        if (state.showClockCard) cards.add(card().apply {
-            val time = text("", 28f, cText, true)
-            val date = text("", 13f, cSub)
+        // v1.1: one elegant slim clock/date line on the wallpaper, no giant
+        // white cards. Battery/weather/calendar are small text under it,
+        // only when the user turns them on in Settings.
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+        }
+        fun shadow(t: TextView) = t.apply { setShadowLayer(5f, 0f, 1f, Color.BLACK) }
+        if (state.showClockCard) {
+            val time = shadow(text("", 34f, cHomeText, true))
+            val date = shadow(text("", 13f, cHomeText))
             fun update() {
                 val now = Date()
-                time.text = SimpleDateFormat("h:mm a", Locale.getDefault()).format(now)
-                date.text = SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(now)
+                time.text = SimpleDateFormat("h:mm", Locale.getDefault()).format(now)
+                date.text = SimpleDateFormat("EEE d MMMM", Locale.getDefault()).format(now)
             }
             update()
             val tick = object : Runnable {
                 override fun run() { update(); handler.postDelayed(this, 20_000) }
             }
             clockTick = tick; handler.postDelayed(tick, 20_000)
-            addView(time); addView(date)
-            contentDescription = "Clock. Tap to open clock app if installed."
-            isClickable = true; isFocusable = true; minimumHeight = dp(48)
-            setOnClickListener {
-                val clock = apps.firstOrNull { it.label.lowercase().contains("clock") }
-                if (clock != null) launch(clock.key) else toast("No clock app found")
+            val clockWrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                contentDescription = "Clock. Tap to open clock app if installed."
+                isClickable = true; isFocusable = true; minimumHeight = dp(48)
+                setOnClickListener {
+                    val clock = apps.firstOrNull { it.label.lowercase().contains("clock") }
+                    if (clock != null) launch(clock.key) else toast("No clock app found")
+                }
             }
-        })
+            clockWrap.addView(time); clockWrap.addView(date)
+            wrap.addView(clockWrap)
+        }
+        val extras = mutableListOf<String>()
         if (state.showBatteryCard) {
             val batt = batteryPercent()
-            cards.add(card().apply {
-                addView(text(if (batt >= 0) "$batt%" else "—", 28f,
-                    if (batt in 0..19) Color.parseColor("#FF3B30") else cGreen, true))
-                addView(text("Battery", 13f, cSub))
-                contentDescription = "Battery ${if (batt >= 0) "$batt percent" else "unknown"}. Tap for battery settings."
-                isClickable = true; isFocusable = true; minimumHeight = dp(48)
-                setOnClickListener { openSettingsIntent(Settings.ACTION_BATTERY_SAVER_SETTINGS) }
-            })
+            if (batt >= 0) extras.add("Battery $batt%")
         }
-        if (state.showWeatherCard) cards.add(card().apply {
-            // Honest: no weather API key / no account, so no live temperature is
-            // fetched. The card opens your weather app or a web search for your city.
-            addView(text("Weather", 20f, cText, true))
-            addView(text(state.weatherCity.ifBlank { "Tap to check" }, 13f, cSub))
-            contentDescription = "Weather. Tap to open weather for ${state.weatherCity}."
-            isClickable = true; isFocusable = true; minimumHeight = dp(48)
-            setOnClickListener {
-                val weatherApp = apps.firstOrNull { it.label.lowercase().contains("weather") }
-                if (weatherApp != null) launch(weatherApp.key)
-                else {
-                    val q = Uri.encode("weather " + state.weatherCity)
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW,
-                            Uri.parse("https://www.google.com/search?q=$q"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (e: Exception) { toast("No weather app or browser found") }
-                }
-            }
-            setOnLongClickListener {
-                val input = EditText(this@MainActivity).apply {
-                    setText(state.weatherCity); hint = "City (e.g. Harrington NSW)"
-                }
-                AlertDialog.Builder(this@MainActivity).setTitle("Weather city").setView(input)
-                    .setPositiveButton("Save") { _, _ ->
-                        state.weatherCity = input.text.toString().trim(); save(); render()
-                    }.setNegativeButton("Cancel", null).show()
-                true
-            }
-        })
-        if (state.showCalendarCard) cards.add(card().apply {
-            val next = nextCalendarEvent()
-            addView(text("Calendar", 20f, cText, true))
-            addView(text(next ?: "Tap to open calendar", 13f, cSub))
-            contentDescription = "Calendar. ${next ?: "Tap to open calendar app."}"
-            isClickable = true; isFocusable = true; minimumHeight = dp(48)
-            setOnClickListener {
-                val cal = apps.firstOrNull { it.label.lowercase().contains("calendar") }
-                if (cal != null) launch(cal.key) else toast("No calendar app found")
-            }
-        })
-        cards.add(card().apply {
-            addView(text("GX6", 28f, cRed, true))
-            addView(text("Widgets · Wallpaper", 13f, cSub))
-            contentDescription = "Quick shortcuts: widgets and wallpaper. Long-press home to edit."
-            isClickable = true; isFocusable = true; minimumHeight = dp(48)
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Quick shortcuts")
-                    .setItems(arrayOf("Add a widget", "Change wallpaper", "Copy old launcher layout",
-                        "Launcher settings", "Set as default home")) { _, which ->
-                        when (which) {
-                            0 -> showWidgetPicker(); 1 -> pickWallpaper(); 2 -> showCopyLayout()
-                            3 -> { screen = "settings"; render() }; 4 -> requestDefaultHome()
+        if (state.showWeatherCard)
+            extras.add(if (state.weatherCity.isBlank()) "Weather" else "Weather · ${state.weatherCity}")
+        if (state.showCalendarCard)
+            extras.add(nextCalendarEvent() ?: "Calendar")
+        if (extras.isNotEmpty()) {
+            val line = shadow(text(extras.joinToString("   ·   "), 12f, cHomeText)).apply {
+                setPadding(0, dp(4), 0, 0)
+                contentDescription = extras.joinToString(". ")
+                isClickable = true; isFocusable = true; minimumHeight = dp(36)
+                setOnClickListener {
+                    when {
+                        state.showWeatherCard -> {
+                            val weatherApp = apps.firstOrNull { it.label.lowercase().contains("weather") }
+                            if (weatherApp != null) launch(weatherApp.key)
+                            else {
+                                val q = Uri.encode("weather " + state.weatherCity)
+                                try {
+                                    startActivity(Intent(Intent.ACTION_VIEW,
+                                        Uri.parse("https://www.google.com/search?q=$q"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                } catch (e: Exception) { toast("No weather app or browser found") }
+                            }
                         }
-                    }.setNegativeButton("Cancel", null).show()
+                        state.showCalendarCard -> {
+                            val cal = apps.firstOrNull { it.label.lowercase().contains("calendar") }
+                            if (cal != null) launch(cal.key) else toast("No calendar app found")
+                        }
+                        else -> openSettingsIntent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                    }
+                }
+                if (state.showWeatherCard) setOnLongClickListener {
+                    val input = EditText(this@MainActivity).apply {
+                        setText(state.weatherCity); hint = "City (e.g. Harrington NSW)"
+                    }
+                    AlertDialog.Builder(this@MainActivity).setTitle("Weather city").setView(input)
+                        .setPositiveButton("Save") { _, _ ->
+                            state.weatherCity = input.text.toString().trim(); save(); render()
+                        }.setNegativeButton("Cancel", null).show()
+                    true
+                }
             }
-        })
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        cards.take(4).forEachIndexed { i, v ->
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            if (i > 0) lp.leftMargin = dp(8)
-            wrap.addView(v, lp)
+            wrap.addView(line)
         }
         return wrap
     }
@@ -1153,6 +1180,10 @@ class MainActivity : Activity() {
                 val dx = e2.x - e1.x; val dy = e2.y - e1.y
                 if (kotlin.math.abs(dx) > kotlin.math.abs(dy) &&
                     kotlin.math.abs(dx) > dp(70) && kotlin.math.abs(vx) > 500) {
+                    // Swipe left past the last page opens the app library.
+                    if (dx < 0 && state.currentPage >= state.pageCount - 1 && !state.infiniteScroll) {
+                        screen = "library"; render(); return true
+                    }
                     changePage(if (dx < 0) 1 else -1); return true // swipe sideways = pages
                 }
                 if (kotlin.math.abs(dy) < dp(70) || kotlin.math.abs(vy) < 500) return false
@@ -1164,7 +1195,7 @@ class MainActivity : Activity() {
                 performAction(state.doubleTapAction); return true
             }
             override fun onLongPress(e: MotionEvent) {
-                if (!editMode && !state.lockLayout) enterEdit()
+                if (!editMode) homeMenu()
             }
         })
         val scaleDetector = ScaleGestureDetector(this,
@@ -1242,7 +1273,7 @@ class MainActivity : Activity() {
         }
         val key = apps.firstOrNull { it.pkg == pkg }?.key ?: pkg
         col.addView(shapedIcon(key, state.iconSizeDp))
-        if (state.showLabels) col.addView(text(label, state.labelSizeSp.toFloat(), cText, state.labelBold).apply {
+        if (state.showLabels) col.addView(text(label, 12f, cHomeText, state.labelBold).apply { setShadowLayer(4f, 0f, 1f, Color.BLACK);
             gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         })
         col.setOnClickListener {
@@ -1323,10 +1354,15 @@ class MainActivity : Activity() {
         }
         col.addView(iconWrap)
         if (state.showLabels && (!inDock || state.dockLabels)) {
-            col.addView(text(appLabel(key), state.labelSizeSp.toFloat(), cText, state.labelBold).apply {
+            val onWallpaper = !inDrawer
+            col.addView(text(appLabel(key),
+                if (onWallpaper) 12f else state.labelSizeSp.toFloat(),
+                if (onWallpaper) cHomeText else cText, state.labelBold).apply {
                 gravity = Gravity.CENTER; maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                if (state.labelShadow) setShadowLayer(3f, 0f, 1f, if (dark) Color.BLACK else Color.WHITE)
+                setPadding(dp(2), dp(3), dp(2), 0)
+                if (onWallpaper || state.labelShadow)
+                    setShadowLayer(4f, 0f, 1f, if (onWallpaper || dark) Color.BLACK else Color.WHITE)
             })
         }
         col.setOnClickListener {
@@ -1420,9 +1456,9 @@ class MainActivity : Activity() {
             preview.addView(miniGrid)
             col.addView(preview)
         }
-        if (state.showLabels) col.addView(text(folder?.name ?: "Folder", 12f, cText, large).apply {
+        if (state.showLabels) col.addView(text(folder?.name ?: "Folder", 12f, cHomeText, large).apply {
             gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            setShadowLayer(3f, 0f, 1f, if (dark) Color.BLACK else Color.WHITE)
+            setShadowLayer(4f, 0f, 1f, Color.BLACK)
         })
         col.setOnClickListener { if (!editMode) openFolder(folderId) }
         col.setOnLongClickListener {
@@ -1643,13 +1679,13 @@ class MainActivity : Activity() {
     }
 
     private fun renderDrawer() {
-        val page = solidPage("All apps", "Search apps, contacts, settings and actions")
+        val page = solidPage("All apps", "Search apps")
         val search = EditText(this).apply {
             hint = "Search…"; setText(drawerQuery); setSelection(drawerQuery.length)
             textSize = 16f; setTextColor(cText); setHintTextColor(cSub)
             background = roundedBg(cCard, 14, cStroke)
             setPadding(dp(16), dp(12), dp(16), dp(12)); minHeight = dp(52)
-            contentDescription = "Search apps, contacts, settings and actions"
+            contentDescription = "Search apps"
             isSingleLine = true
         }
         page.addView(search); page.addView(spacer(8))
@@ -1934,8 +1970,8 @@ class MainActivity : Activity() {
         homeCard.addView(settingRow("Columns", "Icons across (3–6)", stepButton(state.columns, 3, 6) { state.columns = it }))
         homeCard.addView(settingRow("Rows", "Icons down (4–8)", stepButton(state.rows, 4, 8) { state.rows = it }))
         homeCard.addView(settingRow("Dock apps", "Bottom bar (3–5)", stepButton(state.dockCount, 3, 5) { state.dockCount = it }))
-        homeCard.addView(settingRow("Service cards", "Clock, battery and shortcuts row",
-            toggle(state.showServiceCards, "Show service cards") { state.showServiceCards = it; render() }))
+        homeCard.addView(settingRow("Clock", "Slim clock and date on home",
+            toggle(state.showServiceCards, "Show clock") { state.showServiceCards = it; render() }))
         homeCard.addView(settingRow("App labels", "Names under icons",
             toggle(state.showLabels, "Show app labels") { state.showLabels = it; render() }))
         homeCard.addView(settingRow("Home pages", "Swipe sideways between pages (1–5)",
@@ -2209,7 +2245,8 @@ class MainActivity : Activity() {
             .setTitle("Welcome to Aura GX6")
             .setMessage(
                 "• Swipe up for all apps, swipe down to search, sideways for pages\n" +
-                "• Long-press empty space (or tap Edit) to rearrange, add widgets, wallpaper\n" +
+                "• Long-press empty space for edit, widgets, wallpaper and settings\n" +
+                "• Swipe past the last page for app library\n" +
                 "• Long-press any app: home/dock, folders, hide, rename, custom icon,\n" +
                 "  swipe-up app, shortcuts, app info\n" +
                 "• Large folders show apps inside; pinch and two-finger gestures too\n" +
