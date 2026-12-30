@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aura GX6</string>
+    <string name="lock_service_description">Lets Aura GX6 lock your phone and open the notification shade/quick settings from home-screen gestures. It cannot read your screen, messages or anything you type — it only performs those system actions.</string>
+</resources>

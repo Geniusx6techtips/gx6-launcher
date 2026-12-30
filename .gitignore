@@ -1,0 +1,10 @@
+# Aura GX6 — never commit signing material or build output.
+release-keystore/
+*.keystore
+*.jks
+keystore.properties
+app/build/
+tests/build/
+.gradle/
+local.properties
+*.apk

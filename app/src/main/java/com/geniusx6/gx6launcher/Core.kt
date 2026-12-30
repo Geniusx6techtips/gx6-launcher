@@ -1,0 +1,583 @@
+// Aura GX6 — pure layout/settings logic (v1.0).
+// Original code by GeniusX6 (Adhip Pandey). Free and unlimited, MIT.
+// No Android imports: JVM-testable. Generic launcher concepts only
+// (grids, docks, folders, drawers) — no copied assets, names, layouts
+// or trade dress from any other launcher or phone maker.
+package com.geniusx6.gx6launcher
+
+data class Folder(val id: String, var name: String, val apps: MutableList<String> = mutableListOf(), var large: Boolean = false)
+
+/** One home-screen slot: either an app component key "pkg/class" or a folder id. */
+data class HomeItem(val kind: String, val ref: String, var page: Int = 0) { // kind: "app" | "folder" | "shortcut"
+    companion object {
+        fun app(key: String, page: Int = 0) = HomeItem("app", key, page)
+        fun folder(id: String, page: Int = 0) = HomeItem("folder", id, page)
+        fun shortcut(ref: String, page: Int = 0) = HomeItem("shortcut", ref, page) // ref = "pkg|shortcutId|label"
+    }
+}
+
+data class ImportedLayout(
+    val home: MutableList<HomeItem> = mutableListOf(),
+    val dock: MutableList<String> = mutableListOf(),
+    val folders: MutableList<Folder> = mutableListOf(),
+    var columns: Int = 0, var rows: Int = 0,
+    var source: String = "generic backup", var found: Int = 0, var skipped: Int = 0
+)
+
+data class LauncherState(
+    var columns: Int = 4,
+    var rows: Int = 5,
+    var dockCount: Int = 4,
+    var iconSizeDp: Int = 56,
+    var iconShape: String = "squircle", // squircle|circle|rounded|square|teardrop
+    var showLabels: Boolean = true,
+    var theme: String = "system",       // system|light|dark
+    var showServiceCards: Boolean = true,
+    var doubleTapLock: Boolean = true,
+    var home: MutableList<HomeItem> = mutableListOf(),
+    var dock: MutableList<String> = mutableListOf(),
+    var folders: MutableList<Folder> = mutableListOf(),
+    var hidden: MutableSet<String> = mutableSetOf(),
+    var widgetIds: MutableList<Int> = mutableListOf(),
+    var tipsSeen: Boolean = false,
+    var seeded: Boolean = false,
+    // --- pages / dock pages ---
+    var pageCount: Int = 3,
+    var currentPage: Int = 0,
+    var dockPage: Int = 0,                       // 0 = dock, 1 = dockExtra
+    var dockExtra: MutableList<String> = mutableListOf(),
+    var infiniteScroll: Boolean = false,
+    var lockLayout: Boolean = false,
+    // --- theme / appearance ---
+    var accent: String = "red",                  // red|sky|green|violet|amber|pink|custom
+    var customAccent: String = "#D81F26",
+    var customBg: String = "",                   // "" = theme default, else #RRGGBB
+    var customText: String = "",
+    var fontFamily: String = "sans",             // sans|serif|mono|condensed
+    var labelSizeSp: Int = 12,
+    var labelBold: Boolean = false,
+    var labelShadow: Boolean = true,
+    var gridPaddingDp: Int = 16,
+    var dockStyle: String = "floating",          // floating|bar|minimal|hidden
+    var dockLabels: Boolean = false,
+    var dockBlur: Boolean = false,               // translucent/blurred dock (heavy-ish, off default)
+    var drawerStyle: String = "grid",            // grid|list
+    var drawerColumns: Int = 0,                  // 0 = follow home columns
+    var drawerTabs: Boolean = true,
+    var drawerSort: String = "alpha",            // alpha|recent|frequent
+    var folderStyle: String = "preview",         // preview|solid|outline
+    var folderColumns: Int = 4,
+    var searchBarStyle: String = "pill",         // pill|bar|minimal|hidden
+    var wallpaperDim: Int = 35,                  // 0..80 scrim strength
+    var wallpaperBlur: Boolean = false,          // Android 12+ window blur behind (off default)
+    var iconPackPkg: String = "",                // "" = system icons
+    // --- per-area icon sizes (0 = follow iconSizeDp) ---
+    var dockIconSizeDp: Int = 0,
+    var drawerIconSizeDp: Int = 0,
+    var folderIconSizeDp: Int = 0,
+    // --- gestures (action ids in Core.ACTIONS) ---
+    var swipeUpAction: String = "drawer",
+    var swipeDownAction: String = "search",
+    var doubleTapAction: String = "lock",
+    var pinchInAction: String = "library",
+    var pinchOutAction: String = "edit",
+    var twoFingerUpAction: String = "settings",
+    var twoFingerDownAction: String = "shade",
+    // --- cards / badges / search ---
+    var showClockCard: Boolean = true,
+    var showBatteryCard: Boolean = true,
+    var showWeatherCard: Boolean = false,
+    var weatherCity: String = "",
+    var showCalendarCard: Boolean = false,
+    var showQuickToggles: Boolean = false,
+    var badgeStyle: String = "dot",              // dot|count|off (needs notification access)
+    var searchContacts: Boolean = false,         // optional READ_CONTACTS
+    var searchSettings: Boolean = true,
+    // --- widgets ---
+    var widgetHeights: MutableMap<Int, Int> = mutableMapOf(), // widgetId -> dp
+    var widgetStack: Boolean = false,
+    var widgetStackIndex: Int = 0,
+    // --- per-app customisation / usage ---
+    var renames: MutableMap<String, String> = mutableMapOf(),       // key -> label
+    var customIcons: MutableMap<String, String> = mutableMapOf(),   // key -> other app key whose icon to use
+    var swipeActions: MutableMap<String, String> = mutableMapOf(),  // key -> app key to open on icon swipe-up
+    var launchCounts: MutableMap<String, Int> = mutableMapOf(),
+    var lastLaunch: MutableMap<String, Long> = mutableMapOf(),
+    // --- backup / wizard ---
+    var autoBackup: Boolean = true,
+    var backupSchedule: String = "on-change",    // on-change|daily|weekly|off (checked on open; no background service)
+    var lastAutoBackup: Long = 0,
+    var wizardDone: Boolean = false
+) {
+    fun folder(id: String): Folder? = folders.firstOrNull { it.id == id }
+    fun capacity(): Int = columns * rows
+}
+
+object Core {
+    val SHAPES = listOf("squircle", "circle", "rounded", "square", "teardrop")
+    val THEMES = listOf("system", "light", "dark", "amoled")
+    val ACCENTS = listOf("red", "sky", "green", "violet", "amber", "pink", "custom")
+    val FONTS = listOf("sans", "serif", "mono", "condensed")
+    val ACTIONS = listOf("none", "drawer", "search", "library", "settings", "edit", "lock",
+        "shade", "quicksettings", "recents", "wallpaper", "widgets", "screenshot", "home")
+    const val MAX_FOLDER_APPS = 48
+
+    fun clampState(s: LauncherState): LauncherState {
+        s.columns = s.columns.coerceIn(3, 6)
+        s.rows = s.rows.coerceIn(4, 8)
+        s.dockCount = s.dockCount.coerceIn(3, 5)
+        s.iconSizeDp = s.iconSizeDp.coerceIn(40, 76)
+        if (s.iconShape !in SHAPES) s.iconShape = "squircle"
+        if (s.theme !in THEMES) s.theme = "system"
+        s.pageCount = s.pageCount.coerceIn(1, 5)
+        s.currentPage = s.currentPage.coerceIn(0, s.pageCount - 1)
+        s.dockPage = s.dockPage.coerceIn(0, 1)
+        s.dockExtra = s.dockExtra.distinct().take(s.dockCount).toMutableList()
+        if (s.accent !in ACCENTS) s.accent = "red"
+        if (s.fontFamily !in FONTS) s.fontFamily = "sans"
+        s.labelSizeSp = s.labelSizeSp.coerceIn(9, 18)
+        s.gridPaddingDp = s.gridPaddingDp.coerceIn(4, 40)
+        if (s.dockStyle !in listOf("floating", "bar", "minimal", "hidden")) s.dockStyle = "floating"
+        if (s.drawerStyle !in listOf("grid", "list")) s.drawerStyle = "grid"
+        s.drawerColumns = s.drawerColumns.coerceIn(0, 6)
+        if (s.drawerSort !in listOf("alpha", "recent", "frequent")) s.drawerSort = "alpha"
+        if (s.folderStyle !in listOf("preview", "solid", "outline")) s.folderStyle = "preview"
+        s.folderColumns = s.folderColumns.coerceIn(3, 5)
+        if (s.searchBarStyle !in listOf("pill", "bar", "minimal", "hidden")) s.searchBarStyle = "pill"
+        s.wallpaperDim = s.wallpaperDim.coerceIn(0, 80)
+        s.dockIconSizeDp = if (s.dockIconSizeDp == 0) 0 else s.dockIconSizeDp.coerceIn(36, 76)
+        s.drawerIconSizeDp = if (s.drawerIconSizeDp == 0) 0 else s.drawerIconSizeDp.coerceIn(36, 76)
+        s.folderIconSizeDp = if (s.folderIconSizeDp == 0) 0 else s.folderIconSizeDp.coerceIn(32, 72)
+        for (a in listOf(s.swipeUpAction, s.swipeDownAction, s.doubleTapAction, s.pinchInAction,
+            s.pinchOutAction, s.twoFingerUpAction, s.twoFingerDownAction)) { /* validated below */ }
+        if (s.swipeUpAction !in ACTIONS) s.swipeUpAction = "drawer"
+        if (s.swipeDownAction !in ACTIONS) s.swipeDownAction = "search"
+        if (s.doubleTapAction !in ACTIONS) s.doubleTapAction = "lock"
+        if (s.pinchInAction !in ACTIONS) s.pinchInAction = "library"
+        if (s.pinchOutAction !in ACTIONS) s.pinchOutAction = "edit"
+        if (s.twoFingerUpAction !in ACTIONS) s.twoFingerUpAction = "settings"
+        if (s.twoFingerDownAction !in ACTIONS) s.twoFingerDownAction = "shade"
+        if (s.badgeStyle !in listOf("dot", "count", "off")) s.badgeStyle = "dot"
+        if (s.backupSchedule !in listOf("on-change", "daily", "weekly", "off")) s.backupSchedule = "on-change"
+        s.widgetStackIndex = if (s.widgetIds.isEmpty()) 0 else s.widgetStackIndex.coerceIn(0, s.widgetIds.size - 1)
+        for (item in s.home) item.page = item.page.coerceIn(0, s.pageCount - 1)
+        // De-dupe home/dock, drop folder refs that no longer exist.
+        val seen = mutableSetOf<String>()
+        s.home = s.home.filter { item ->
+            val ok = item.kind != "folder" || s.folder(item.ref) != null
+            ok && seen.add(item.kind + ":" + item.ref)
+        }.toMutableList()
+        s.dock = s.dock.distinct().take(s.dockCount).toMutableList()
+        for (f in s.folders) {
+            val dedup = f.apps.distinct().take(MAX_FOLDER_APPS)
+            f.apps.clear(); f.apps.addAll(dedup)
+            if (f.name.isBlank()) f.name = "Folder"
+        }
+        s.widgetIds = s.widgetIds.distinct().toMutableList()
+        return s
+    }
+
+    /** Move home item from index to index (drag rearrange). Returns true if changed. */
+    fun moveHome(s: LauncherState, from: Int, to: Int): Boolean {
+        if (from !in s.home.indices || to !in s.home.indices || from == to) return false
+        val item = s.home.removeAt(from); s.home.add(to, item); return true
+    }
+
+    fun pageItems(s: LauncherState, page: Int): List<HomeItem> = s.home.filter { it.page == page }
+
+    fun addToHome(s: LauncherState, key: String, page: Int = s.currentPage): Boolean {
+        if (s.home.any { it.kind == "app" && it.ref == key }) return false
+        if (pageItems(s, page).size >= s.capacity()) return false
+        s.home.add(HomeItem.app(key, page)); s.hidden.remove(key); return true
+    }
+
+    fun recordLaunch(s: LauncherState, key: String, now: Long) {
+        s.launchCounts[key] = (s.launchCounts[key] ?: 0) + 1
+        s.lastLaunch[key] = now
+    }
+
+    fun recentApps(s: LauncherState, keys: List<String>, limit: Int = 24): List<String> =
+        keys.filter { (s.lastLaunch[it] ?: 0) > 0 }.sortedByDescending { s.lastLaunch[it] ?: 0 }.take(limit)
+
+    fun frequentApps(s: LauncherState, keys: List<String>, limit: Int = 24): List<String> =
+        keys.filter { (s.launchCounts[it] ?: 0) > 0 }
+            .sortedWith(compareByDescending<String> { s.launchCounts[it] ?: 0 }.thenBy { it }).take(limit)
+
+    fun addToDock(s: LauncherState, key: String): Boolean {
+        if (key in s.dock) return false
+        if (s.dock.size >= s.dockCount) s.dock.removeAt(0) // oldest makes room, caller warns
+        s.dock.add(key); s.hidden.remove(key); return true
+    }
+
+    fun createFolder(s: LauncherState, name: String, firstApp: String?, large: Boolean = false): Folder {
+        var n = s.folders.size + 1
+        while (s.folder("f$n") != null) n++
+        val f = Folder("f$n", name.ifBlank { "Folder" }, mutableListOf(), large)
+        if (firstApp != null) f.apps.add(firstApp)
+        s.folders.add(f)
+        // Replace the app's home slot with the folder, else append.
+        val idx = if (firstApp == null) -1 else s.home.indexOfFirst { it.kind == "app" && it.ref == firstApp }
+        if (idx >= 0) s.home[idx] = HomeItem.folder(f.id)
+        else if (pageItems(s, s.currentPage).size < s.capacity()) s.home.add(HomeItem.folder(f.id, s.currentPage))
+        return f
+    }
+
+    fun addToFolder(s: LauncherState, folderId: String, key: String): Boolean {
+        val f = s.folder(folderId) ?: return false
+        if (key in f.apps || f.apps.size >= MAX_FOLDER_APPS) return false
+        f.apps.add(key)
+        s.home.removeAll { it.kind == "app" && it.ref == key }
+        s.hidden.remove(key); return true
+    }
+
+    fun removeFolder(s: LauncherState, folderId: String, keepAppsOnHome: Boolean) {
+        val f = s.folder(folderId) ?: return
+        val idx = s.home.indexOfFirst { it.kind == "folder" && it.ref == folderId }
+        s.home.removeAll { it.kind == "folder" && it.ref == folderId }
+        if (keepAppsOnHome) {
+            var at = if (idx < 0) s.home.size else idx
+            for (key in f.apps) {
+                if (pageItems(s, s.currentPage).size >= s.capacity()) break
+                if (s.home.none { it.kind == "app" && it.ref == key }) s.home.add(at++, HomeItem.app(key))
+            }
+        }
+        s.folders.remove(f)
+    }
+
+    /** Case-insensitive search: prefix matches first, then substring, alphabetical. */
+    fun searchApps(labels: Map<String, String>, query: String): List<String> {
+        val q = query.trim().lowercase()
+        val all = labels.keys.sortedBy { labels[it]?.lowercase() ?: it }
+        if (q.isEmpty()) return all
+        val prefix = all.filter { (labels[it] ?: it).lowercase().startsWith(q) }
+        val contains = all.filter { it !in prefix && (labels[it] ?: it).lowercase().contains(q) }
+        val pkg = all.filter { it !in prefix && it !in contains && it.lowercase().contains(q) }
+        return prefix + contains + pkg
+    }
+
+    // Android ApplicationInfo.category values (kept as ints so this stays pure).
+    // -1 undefined, 0 game, 1 audio, 2 video, 3 image, 4 social, 5 news,
+    // 6 maps, 7 productivity, 8 accessibility.
+    fun categoryFor(androidCategory: Int, label: String, pkg: String): String {
+        when (androidCategory) {
+            0 -> return "Games"; 1, 2, 3 -> return "Media"; 4 -> return "Social"
+            5 -> return "News & reading"; 6 -> return "Travel & maps"
+            7 -> return "Productivity"; 8 -> return "Accessibility"
+        }
+        val hay = (label + " " + pkg).lowercase()
+        fun has(vararg words: String) = words.any { hay.contains(it) }
+        return when {
+            has("camera", "photo", "gallery", "music", "video", "player", "spotify", "youtube", "netflix", "podcast") -> "Media"
+            has("whatsapp", "messenger", "telegram", "signal", "facebook", "instagram", "twitter", "threads", "discord", "chat") -> "Social"
+            has("bank", "pay", "wallet", "finance", "shop", "store", "amazon", "ebay") -> "Money & shopping"
+            has("map", "travel", "flight", "hotel", "uber", "weather") -> "Travel & maps"
+            has("mail", "gmail", "calendar", "note", "doc", "drive", "office", "clock", "calculator") -> "Productivity"
+            has("game", "play games", "puzzle", "racing") -> "Games"
+            has("health", "fitness", "medical", "doctor") -> "Health"
+            has("settings", "files", "file manager", "browser", "chrome", "phone", "contacts", "messages") -> "Essentials"
+            else -> "Other"
+        }
+    }
+
+    val CATEGORY_ORDER = listOf(
+        "Essentials", "Social", "Media", "Productivity", "Money & shopping",
+        "Travel & maps", "Health", "News & reading", "Games", "Accessibility", "Other"
+    )
+
+    fun groupByCategory(apps: List<Triple<String, String, Int>>): List<Pair<String, List<String>>> {
+        // Triple = (componentKey, label, androidCategory)
+        val byCat = apps.groupBy { categoryFor(it.third, it.second, it.first.substringBefore('/')) }
+        return CATEGORY_ORDER.mapNotNull { cat ->
+            val items = byCat[cat]?.sortedBy { it.second.lowercase() }?.map { it.first }
+            if (items.isNullOrEmpty()) null else cat to items
+        }
+    }
+
+    // ---- Backup / restore JSON (format 2; format 1 files still restore) ----
+    fun toJson(s: LauncherState): String {
+        val sb = StringBuilder()
+        sb.append("{\"app\":\"gx6-launcher\",\"displayName\":\"Aura GX6\",\"format\":2")
+        fun n(k: String, v: Any) { sb.append(",\"").append(k).append("\":").append(v) }
+        fun str(k: String, v: String) { sb.append(",\"").append(k).append("\":").append(q(v)) }
+        n("columns", s.columns); n("rows", s.rows); n("dockCount", s.dockCount)
+        n("iconSizeDp", s.iconSizeDp); str("iconShape", s.iconShape)
+        n("showLabels", s.showLabels); str("theme", s.theme)
+        n("showServiceCards", s.showServiceCards); n("doubleTapLock", s.doubleTapLock)
+        n("tipsSeen", s.tipsSeen); n("seeded", s.seeded); n("wizardDone", s.wizardDone)
+        n("pageCount", s.pageCount); n("currentPage", s.currentPage); n("dockPage", s.dockPage)
+        n("infiniteScroll", s.infiniteScroll); n("lockLayout", s.lockLayout)
+        str("accent", s.accent); str("customAccent", s.customAccent)
+        str("customBg", s.customBg); str("customText", s.customText)
+        str("fontFamily", s.fontFamily); n("labelSizeSp", s.labelSizeSp)
+        n("labelBold", s.labelBold); n("labelShadow", s.labelShadow)
+        n("gridPaddingDp", s.gridPaddingDp); str("dockStyle", s.dockStyle)
+        n("dockLabels", s.dockLabels); n("dockBlur", s.dockBlur)
+        str("drawerStyle", s.drawerStyle); n("drawerColumns", s.drawerColumns)
+        n("drawerTabs", s.drawerTabs); str("drawerSort", s.drawerSort)
+        str("folderStyle", s.folderStyle); n("folderColumns", s.folderColumns)
+        str("searchBarStyle", s.searchBarStyle); n("wallpaperDim", s.wallpaperDim)
+        n("wallpaperBlur", s.wallpaperBlur); str("iconPackPkg", s.iconPackPkg)
+        n("dockIconSizeDp", s.dockIconSizeDp); n("drawerIconSizeDp", s.drawerIconSizeDp)
+        n("folderIconSizeDp", s.folderIconSizeDp)
+        str("swipeUpAction", s.swipeUpAction); str("swipeDownAction", s.swipeDownAction)
+        str("doubleTapAction", s.doubleTapAction); str("pinchInAction", s.pinchInAction)
+        str("pinchOutAction", s.pinchOutAction); str("twoFingerUpAction", s.twoFingerUpAction)
+        str("twoFingerDownAction", s.twoFingerDownAction)
+        n("showClockCard", s.showClockCard); n("showBatteryCard", s.showBatteryCard)
+        n("showWeatherCard", s.showWeatherCard); str("weatherCity", s.weatherCity)
+        n("showCalendarCard", s.showCalendarCard); n("showQuickToggles", s.showQuickToggles)
+        str("badgeStyle", s.badgeStyle); n("searchContacts", s.searchContacts)
+        n("searchSettings", s.searchSettings); n("widgetStack", s.widgetStack)
+        n("widgetStackIndex", s.widgetStackIndex); n("autoBackup", s.autoBackup)
+        str("backupSchedule", s.backupSchedule); n("lastAutoBackup", s.lastAutoBackup)
+        sb.append(",\"home\":[").append(s.home.joinToString(",") {
+            "{\"k\":${q(it.kind)},\"r\":${q(it.ref)},\"p\":${it.page}}" }).append("]")
+        sb.append(",\"dock\":[").append(s.dock.joinToString(",") { q(it) }).append("]")
+        sb.append(",\"dockExtra\":[").append(s.dockExtra.joinToString(",") { q(it) }).append("]")
+        sb.append(",\"hidden\":[").append(s.hidden.sorted().joinToString(",") { q(it) }).append("]")
+        sb.append(",\"widgetIds\":[").append(s.widgetIds.joinToString(",")).append("]")
+        sb.append(",\"widgetHeights\":{").append(
+            s.widgetHeights.entries.joinToString(",") { "${q(it.key.toString())}:${it.value}" }).append("}")
+        fun strMap(k: String, m: Map<String, String>) {
+            sb.append(",\"").append(k).append("\":{")
+                .append(m.entries.joinToString(",") { "${q(it.key)}:${q(it.value)}" }).append("}")
+        }
+        strMap("renames", s.renames); strMap("customIcons", s.customIcons); strMap("swipeActions", s.swipeActions)
+        sb.append(",\"launchCounts\":{").append(
+            s.launchCounts.entries.joinToString(",") { "${q(it.key)}:${it.value}" }).append("}")
+        sb.append(",\"lastLaunch\":{").append(
+            s.lastLaunch.entries.joinToString(",") { "${q(it.key)}:${it.value}" }).append("}")
+        sb.append(",\"folders\":[")
+        sb.append(s.folders.joinToString(",") { f ->
+            "{\"id\":${q(f.id)},\"name\":${q(f.name)},\"large\":${f.large},\"apps\":[${f.apps.joinToString(",") { q(it) }}]}"
+        })
+        sb.append("]}")
+        return sb.toString()
+    }
+
+    fun fromJson(text: String): LauncherState? {
+        val root = try { MiniJson.parse(text) as? Map<*, *> ?: return null } catch (e: Exception) { return null }
+        if ((root["app"] as? String) != "gx6-launcher") return null
+        val s = LauncherState()
+        fun int(k: String, d: Int) = (root[k] as? Number)?.toInt() ?: d
+        fun long(k: String, d: Long) = (root[k] as? Number)?.toLong() ?: d
+        fun bool(k: String, d: Boolean) = (root[k] as? Boolean) ?: d
+        fun str(k: String, d: String) = (root[k] as? String) ?: d
+        s.columns = int("columns", 4); s.rows = int("rows", 5); s.dockCount = int("dockCount", 4)
+        s.iconSizeDp = int("iconSizeDp", 56); s.iconShape = str("iconShape", "squircle")
+        s.showLabels = bool("showLabels", true); s.theme = str("theme", "system")
+        s.showServiceCards = bool("showServiceCards", true); s.doubleTapLock = bool("doubleTapLock", true)
+        s.tipsSeen = bool("tipsSeen", false); s.seeded = bool("seeded", false)
+        s.wizardDone = bool("wizardDone", s.seeded)
+        s.pageCount = int("pageCount", 3); s.currentPage = int("currentPage", 0); s.dockPage = int("dockPage", 0)
+        s.infiniteScroll = bool("infiniteScroll", false); s.lockLayout = bool("lockLayout", false)
+        s.accent = str("accent", "red"); s.customAccent = str("customAccent", "#D81F26")
+        s.customBg = str("customBg", ""); s.customText = str("customText", "")
+        s.fontFamily = str("fontFamily", "sans"); s.labelSizeSp = int("labelSizeSp", 12)
+        s.labelBold = bool("labelBold", false); s.labelShadow = bool("labelShadow", true)
+        s.gridPaddingDp = int("gridPaddingDp", 16); s.dockStyle = str("dockStyle", "floating")
+        s.dockLabels = bool("dockLabels", false); s.dockBlur = bool("dockBlur", false)
+        s.drawerStyle = str("drawerStyle", "grid"); s.drawerColumns = int("drawerColumns", 0)
+        s.drawerTabs = bool("drawerTabs", true); s.drawerSort = str("drawerSort", "alpha")
+        s.folderStyle = str("folderStyle", "preview"); s.folderColumns = int("folderColumns", 4)
+        s.searchBarStyle = str("searchBarStyle", "pill"); s.wallpaperDim = int("wallpaperDim", 35)
+        s.wallpaperBlur = bool("wallpaperBlur", false); s.iconPackPkg = str("iconPackPkg", "")
+        s.dockIconSizeDp = int("dockIconSizeDp", 0); s.drawerIconSizeDp = int("drawerIconSizeDp", 0)
+        s.folderIconSizeDp = int("folderIconSizeDp", 0)
+        s.swipeUpAction = str("swipeUpAction", "drawer"); s.swipeDownAction = str("swipeDownAction", "search")
+        s.doubleTapAction = str("doubleTapAction", if (s.doubleTapLock) "lock" else "none")
+        s.pinchInAction = str("pinchInAction", "library"); s.pinchOutAction = str("pinchOutAction", "edit")
+        s.twoFingerUpAction = str("twoFingerUpAction", "settings")
+        s.twoFingerDownAction = str("twoFingerDownAction", "shade")
+        s.showClockCard = bool("showClockCard", true); s.showBatteryCard = bool("showBatteryCard", true)
+        s.showWeatherCard = bool("showWeatherCard", false); s.weatherCity = str("weatherCity", "")
+        s.showCalendarCard = bool("showCalendarCard", false); s.showQuickToggles = bool("showQuickToggles", false)
+        s.badgeStyle = str("badgeStyle", "dot"); s.searchContacts = bool("searchContacts", false)
+        s.searchSettings = bool("searchSettings", true); s.widgetStack = bool("widgetStack", false)
+        s.widgetStackIndex = int("widgetStackIndex", 0); s.autoBackup = bool("autoBackup", true)
+        s.backupSchedule = str("backupSchedule", "on-change"); s.lastAutoBackup = long("lastAutoBackup", 0)
+        (root["home"] as? List<*>)?.forEach { item ->
+            val m = item as? Map<*, *> ?: return@forEach
+            val k = m["k"] as? String ?: return@forEach
+            val r = m["r"] as? String ?: return@forEach
+            val pg = (m["p"] as? Number)?.toInt() ?: 0
+            if (k == "app" || k == "folder" || k == "shortcut") s.home.add(HomeItem(k, r, pg))
+        }
+        (root["dock"] as? List<*>)?.forEach { (it as? String)?.let { v -> s.dock.add(v) } }
+        (root["dockExtra"] as? List<*>)?.forEach { (it as? String)?.let { v -> s.dockExtra.add(v) } }
+        (root["hidden"] as? List<*>)?.forEach { (it as? String)?.let { v -> s.hidden.add(v) } }
+        (root["widgetIds"] as? List<*>)?.forEach { (it as? Number)?.let { v -> s.widgetIds.add(v.toInt()) } }
+        (root["widgetHeights"] as? Map<*, *>)?.forEach { (k, v) ->
+            val id = (k as? String)?.toIntOrNull(); val h = (v as? Number)?.toInt()
+            if (id != null && h != null) s.widgetHeights[id] = h.coerceIn(60, 420)
+        }
+        fun strMap(k: String, into: MutableMap<String, String>) {
+            (root[k] as? Map<*, *>)?.forEach { (kk, v) ->
+                if (kk is String && v is String) into[kk] = v
+            }
+        }
+        strMap("renames", s.renames); strMap("customIcons", s.customIcons); strMap("swipeActions", s.swipeActions)
+        (root["launchCounts"] as? Map<*, *>)?.forEach { (k, v) ->
+            if (k is String && v is Number) s.launchCounts[k] = v.toInt()
+        }
+        (root["lastLaunch"] as? Map<*, *>)?.forEach { (k, v) ->
+            if (k is String && v is Number) s.lastLaunch[k] = v.toLong()
+        }
+        (root["folders"] as? List<*>)?.forEach { item ->
+            val m = item as? Map<*, *> ?: return@forEach
+            val id = m["id"] as? String ?: return@forEach
+            val f = Folder(id, (m["name"] as? String) ?: "Folder",
+                mutableListOf(), (m["large"] as? Boolean) ?: false)
+            (m["apps"] as? List<*>)?.forEach { (it as? String)?.let { v -> f.apps.add(v) } }
+            s.folders.add(f)
+        }
+        return clampState(s)
+    }
+
+    // ---- Copy/import another launcher's layout from a user-exported file ----
+    // Original parser for documented/generic export shapes only: JSON/XML/text
+    // backups the user picked themselves. It extracts component/package names
+    // in file order, honouring dock/folder/screen hints where present, and
+    // keeps only apps actually installed. No other launcher's code, assets
+    // or private data is accessed; Android's sandbox decides what a picked
+    // file or a permitted favorites provider may reveal.
+    private val componentRegex = Regex("""([a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+)/(\.?[a-zA-Z][\w.$]*)""")
+
+    fun normaliseComponent(pkg: String, cls: String): String =
+        pkg + "/" + if (cls.startsWith(".")) pkg + cls else cls
+
+    fun parseForeignLayout(text: String, installed: Set<String>, columns: Int = 4, rows: Int = 5): ImportedLayout {
+        val out = ImportedLayout()
+        val lower = text.lowercase()
+        out.source = when {
+            "lawnchair" in lower -> "Lawnchair-style backup"
+            "nova" in lower -> "Nova-style backup"
+            "smartlauncher" in lower || "smart launcher" in lower -> "Smart-Launcher-style backup"
+            "microsoft" in lower -> "Microsoft-Launcher-style backup"
+            "oneui" in lower || "samsung" in lower -> "Samsung-style backup"
+            "launcher3" in lower || "pixel" in lower -> "Pixel/Launcher3-style backup"
+            else -> "generic launcher backup"
+        }
+        val byPkg = installed.groupBy { it.substringBefore('/') }
+        val seen = mutableSetOf<String>()
+        var folderSeq = 0
+        fun resolve(raw: String): String? {
+            val m = componentRegex.find(raw)
+            if (m != null) {
+                val key = normaliseComponent(m.groupValues[1], m.groupValues[2])
+                if (key in installed) return key
+                // Same package, different activity name in the backup: use installed entry.
+                return byPkg[m.groupValues[1]]?.firstOrNull()
+            }
+            val pkg = raw.trim().trim('"', '\'', ',', ';')
+            if (pkg in byPkg) return byPkg[pkg]?.firstOrNull()
+            return null
+        }
+        fun add(raw: String, context: String, page: Int) {
+            val key = resolve(raw)
+            if (key == null) { if (raw.contains('.')) out.skipped++; return }
+            if (!seen.add(key)) return
+            out.found++
+            when {
+                context == "dock" && out.dock.size < 5 -> out.dock.add(key)
+                context.startsWith("folder:") -> {
+                    val name = context.removePrefix("folder:").ifBlank { "Folder" }
+                    var f = out.folders.firstOrNull { it.name == name }
+                    if (f == null) {
+                        f = Folder("imp${++folderSeq}", name, mutableListOf(), false)
+                        out.folders.add(f)
+                        val pg = page.coerceIn(0, 4)
+                        if (out.home.count { it.page == pg } < columns * rows)
+                            out.home.add(HomeItem.folder(f.id, pg))
+                    }
+                    if (f.apps.size < MAX_FOLDER_APPS) f.apps.add(key)
+                }
+                else -> {
+                    var pg = page.coerceIn(0, 4)
+                    while (pg < 4 && out.home.count { it.page == pg } >= columns * rows) pg++
+                    if (out.home.count { it.page == pg } < columns * rows)
+                        out.home.add(HomeItem.app(key, pg))
+                }
+            }
+        }
+        fun walk(node: Any?, context: String, page: Int, depth: Int) {
+            if (depth > 14 || node == null) return
+            when (node) {
+                is Map<*, *> -> {
+                    var ctx = context; var pg = page
+                    val type = (node["itemType"] ?: node["type"] ?: node["container"])?.toString()?.lowercase() ?: ""
+                    if ("dock" in type || "hotseat" in type || type == "-101") ctx = "dock"
+                    ((node["screen"] ?: node["page"] ?: node["screenId"]) as? Number)?.let { pg = it.toInt() }
+                    ((node["columns"] ?: node["gridColumns"] ?: node["columnCount"]) as? Number)
+                        ?.let { if (out.columns == 0) out.columns = it.toInt().coerceIn(3, 6) }
+                    ((node["rows"] ?: node["gridRows"] ?: node["rowCount"]) as? Number)
+                        ?.let { if (out.rows == 0) out.rows = it.toInt().coerceIn(4, 8) }
+                    val comp = (node["component"] ?: node["componentName"] ?: node["intent"] ?:
+                        node["packageName"] ?: node["package"] ?: node["pkg"])?.toString()
+                    // A named map holding an apps/items list is a folder definition.
+                    val ownName = (node["name"] ?: node["title"])?.toString()
+                    if (ownName != null && comp == null &&
+                        node.keys.any { it?.toString()?.lowercase() in listOf("apps", "items", "children") })
+                        ctx = "folder:$ownName"
+                    val folderName = (node["folderName"] ?: node["folder"])?.toString()
+                    if (folderName != null && comp != null) add(comp, "folder:$folderName", pg)
+                    else if (comp != null && (comp.contains('/') || comp in byPkg)) add(comp, ctx, pg)
+                    for ((k, v) in node) {
+                        val key = k?.toString()?.lowercase() ?: continue
+                        if (key in listOf("component", "componentname", "intent", "packagename", "package", "pkg")) continue
+                        val childCtx = when {
+                            key in listOf("dock", "hotseat", "dockitems", "hotseatitems") -> "dock"
+                            key in listOf("folders", "folder") -> {
+                                val nm = (node["name"] ?: node["title"])?.toString() ?: "Folder"
+                                "folder:$nm"
+                            }
+                            else -> ctx
+                        }
+                        walk(v, childCtx, pg, depth + 1)
+                    }
+                }
+                is List<*> -> node.forEach { walk(it, context, page, depth + 1) }
+                is String -> if (node.contains('/')) add(node, context, page)
+            }
+        }
+        val parsed = try { MiniJson.parse(text) } catch (e: Exception) { null }
+        if (parsed != null) walk(parsed, "home", 0, 0)
+        if (out.found == 0) {
+            // XML / plain-text exports: component attributes in file order.
+            // A nearby container="-101"/dock hint before the match means dock.
+            for (m in componentRegex.findAll(text)) {
+                // Only this tag/record's attributes count as hints (not earlier items).
+                val windowStart = maxOf(text.lastIndexOf('<', m.range.first - 1),
+                    text.lastIndexOf('\n', m.range.first - 1), m.range.first - 160, 0)
+                val before = text.substring(windowStart, m.range.first).lowercase()
+                val ctx = if ("dock" in before || "hotseat" in before || "container=\"-101\"" in before) "dock" else "home"
+                val pageHint = Regex("""(?:screen|page)="?(\d+)""").find(before)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                add(m.value, ctx, pageHint)
+            }
+        }
+        return out
+    }
+
+    /** Apply an imported layout onto a state (keeps theme/settings unless grid hints exist). */
+    fun applyImport(s: LauncherState, imp: ImportedLayout) {
+        if (imp.columns in 3..6) s.columns = imp.columns
+        if (imp.rows in 4..8) s.rows = imp.rows
+        s.home = imp.home.toMutableList()
+        if (imp.dock.isNotEmpty()) { s.dock = imp.dock.take(s.dockCount).toMutableList(); s.dockExtra.clear() }
+        s.folders = imp.folders.toMutableList()
+        val maxPage = (imp.home.maxOfOrNull { it.page } ?: 0)
+        s.pageCount = maxOf(s.pageCount, (maxPage + 1).coerceIn(1, 5))
+        s.currentPage = 0; s.seeded = true
+        clampState(s)
+    }
+
+    private fun q(v: String): String {
+        val sb = StringBuilder("\"")
+        for (c in v) when (c) {
+            '"' -> sb.append("\\\""); '\\' -> sb.append("\\\\")
+            '\n' -> sb.append("\\n"); '\r' -> sb.append("\\r"); '\t' -> sb.append("\\t")
+            else -> if (c.code < 0x20) sb.append(String.format("\\u%04x", c.code)) else sb.append(c)
+        }
+        return sb.append('"').toString()
+    }
+}
