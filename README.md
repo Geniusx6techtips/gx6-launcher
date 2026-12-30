@@ -12,7 +12,7 @@ Created by **GeniusX6 (Adhip Pandey)**.
 
 _Display name: **Aura GX6**. The staged repo (`gx6-launcher`), package
 (`com.geniusx6.gx6launcher`), signer and release asset
-(`GX6-Launcher-v1.0.apk`) keep their original naming for simplicity and
+(`GX6-Launcher-v1.0.1.apk`) keep their original naming for simplicity and
 update continuity — there is no `aura-gx6` repo._
 
 ## Features (v1.0)
@@ -41,19 +41,19 @@ update continuity — there is no `aura-gx6` repo._
   home screen; folder columns 3–5.
 - **Drawer** with tabs (All / Recent / Frequent / Groups / Hidden),
   sort options, app library by category, and search across apps,
-  contacts (optional permission), settings and actions, plus web search.
+  settings and actions, plus web search.
 - **Gestures** — swipe up/down/sideways, double-tap, pinch in/out,
   two-finger swipes, per-icon swipe-up app; each assignable (drawer,
   search, library, settings, edit, lock, shade, quick settings, recents,
-  screenshot, wallpaper, widgets). Lock/shade/recents/screenshot use the
-  optional accessibility service, which cannot read your screen.
+  screenshot, wallpaper, widgets). Lock/shade/recents/screenshot are
+  off since v1.0.1 (accessibility service removed — Play Protect
+  hard-blocked install); the app explains this in Settings.
 - **Widgets** with system bind consent, resize (taller/shorter) and
-  stack mode; **badges/dots** via optional Notification Access (counts
-  only, no content read); **lock layout**; hide apps; **app shortcuts**
+  stack mode; **lock layout**; hide apps; **app shortcuts**
   (open or pin to home); **quick toggles** (Wi-Fi, Bluetooth, torch…);
   clock/battery/weather/calendar cards (weather has no API key/account —
-  it opens your weather app or a search for your city; calendar next
-  event needs optional calendar permission).
+  it opens your weather app or a search for your city; calendar card
+  opens your calendar — next-event reading off since v1.0.1).
 - **Full backup/restore** — pages, dock pages, folders, hidden/renamed
   apps, custom icons, gestures, theme, cards and settings in one JSON
   file; export, share, auto backup with rotating restore points and
@@ -74,8 +74,7 @@ update continuity — there is no `aura-gx6` repo._
 - **No background drain** — no always-on services, no polling. The
   clock card ticks only while the home screen is visible; the update
   check runs at most once a day when you open the launcher. The
-  optional lock accessibility service does nothing until you
-  double-tap.
+  no accessibility/notification services since v1.0.1.
 - **Smooth without heavy animation** — instant screen changes, no
   blur/shader effects, plain views the cheapest GPU can draw.
 - **Simple by default, pro when wanted** — a clean seeded home screen
@@ -87,10 +86,7 @@ update continuity — there is no `aura-gx6` repo._
 - **System edge gestures win.** Samsung (and other makers') gesture
   bars own swipes that start at the very edge of the screen. GX6
   gestures work from the home-screen area itself.
-- **Double-tap lock needs one optional permission.** Android only lets
-  an accessibility service lock the screen. The GX6 lock service
-  cannot read your screen content — it only performs the lock action.
-  Without it, double-tap shows setup instructions instead.
+- **Lock/shade/recents/screenshot gestures are off (v1.0.1+).** They needed an accessibility service, which made Google Play Protect hard-block installing Aura GX6. Use your phone's own gestures/buttons for those.
 - **Widgets need your consent, and a default home helps.** Android
   asks you to allow each widget bind; some phones (including Samsung)
   behave best once Aura GX6 is the default home app. Widget IDs
@@ -104,14 +100,13 @@ update continuity — there is no `aura-gx6` repo._
   launcher's code, assets or trade dress is copied.
 - **Weather has no live temperature feed** (that would need an API
   key/account). The card opens your weather app or searches your city.
-- **Badges, contacts search and calendar card are opt-in** and use
-  only the permission you grant; badge counting never reads
-  notification content.
+- **Badges, contacts search and calendar next-event are off
+  (v1.0.1+)** for the same Play Protect install reason.
 - App icons are your installed apps' own icons, shaped by GX6. Aura GX6 does not bundle or replace other apps' artwork.
 
 ## Install
 
-Download `GX6-Launcher-v1.0.apk` from
+Download `GX6-Launcher-v1.0.1.apk` from
 [Releases](https://github.com/Geniusx6techtips/gx6-launcher/releases),
 verify it against `SHA256SUMS.txt`, and install (Android 7.0+). Then
 open Aura GX6 → Settings → **Set as default home**. Future updates
@@ -123,16 +118,11 @@ arrive in-app with their changelog, and through the GX6 F-Droid repo.
 - Install unknown apps (optional, revocable): so the updater can offer
   Android's install prompt; you tap Install once.
 - Set wallpaper: opens the system wallpaper picker.
-- Accessibility (optional, off by default): lock/shade/recents/
-  screenshot gestures only; cannot read screen content.
-- Notification Access (optional): badge counts per app only.
-- Contacts / Calendar (optional, off by default): only if you turn on
-  contacts search / calendar card.
+- No accessibility, notification-access, contacts or calendar permissions (removed v1.0.1 — Play Protect blocked install).
 - Flashlight: quick-toggle torch.
 
 No account, no analytics, no ads. Aura GX6 never scans your photos or
-messages; contacts/calendar are touched only for the opt-in features
-above, on-device.
+messages, contacts or calendar.
 
 ## Build
 

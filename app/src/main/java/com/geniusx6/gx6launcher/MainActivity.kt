@@ -79,7 +79,7 @@ data class AppEntry(val key: String, val label: String, val pkg: String, val cls
 
 class MainActivity : Activity() {
     companion object {
-        const val VERSION = "1.0"
+        const val VERSION = "1.0.1"
         const val REPO = "Geniusx6techtips/gx6-launcher"
         private const val REQ_BIND_WIDGET = 41
         private const val REQ_CONFIG_WIDGET = 42
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         private const val REQ_HOME_ROLE = 45
         private const val REQ_IMPORT_FOREIGN = 46
         private const val REQ_PERM = 47
-        const val WHATS_NEW = "Aura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
+        const val WHATS_NEW = "Aura GX6 1.0.1 — Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so the app installs clean. Core launcher unchanged.\nAura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
             "• Copy your old launcher layout where Android allows (setup wizard,\n" +
             "  permitted favorites, or import its exported backup file)\n" +
             "• Multi-page home + dock pages, large/small folders, app library\n" +
@@ -920,10 +920,7 @@ class MainActivity : Activity() {
             "wallpaper" -> pickWallpaper()
             "widgets" -> showWidgetPicker()
             "home" -> { screen = "home"; state.currentPage = 0; save(); render() }
-            "lock", "shade", "quicksettings", "recents", "screenshot" -> {
-                val svc = LockService.instance
-                if (svc == null || !svc.globalAction(action)) showAccessibilitySetup(action)
-            }
+            "lock", "shade", "quicksettings", "recents", "screenshot" -> showAccessibilitySetup(action)
         }
     }
 
@@ -934,15 +931,12 @@ class MainActivity : Activity() {
             "screenshot" -> "take a screenshot"; else -> "do that"
         }
         AlertDialog.Builder(this)
-            .setTitle("One optional permission")
+            .setTitle("Gesture not available in this build")
             .setMessage("Android only lets an accessibility service $what from a launcher gesture. " +
-                "Turn on “Aura GX6 lock” in Accessibility settings and the gesture will work instantly. " +
-                "Aura GX6 does not read your screen content — the service only performs system actions. " +
-                "On Samsung phones, also check Settings → Advanced features → Motions and gestures, " +
-                "as system gestures can take over swipes from the very edge of the screen.")
-            .setPositiveButton("Open accessibility settings") { _, _ ->
-                openSettingsIntent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            }
+                "Aura GX6 v1.0.1 removed that service because Google Play Protect blocked installing " +
+                "the app entirely. Pick a different gesture action in Settings — everything else works. " +
+                "Use your phone's own gestures/buttons for lock, shade, recents and screenshot.")
+            .setPositiveButton("Gesture settings") { _, _ -> screen = "settings"; render() }
             .setNegativeButton("Not now", null).show()
     }
 
@@ -1100,7 +1094,7 @@ class MainActivity : Activity() {
         iconWrap.addView(shapedIcon(key, iconDp))
         // Notification badge (dot or count), only with Notification Access granted.
         val badgeCount = if (state.badgeStyle != "off" && entry != null)
-            BadgeService.counts[entry.pkg] ?: 0 else 0
+            0 else 0
         if (badgeCount > 0 && !(editMode && !inDrawer)) {
             val badge = text(if (state.badgeStyle == "count") badgeCount.toString() else "",
                 11f, Color.WHITE, true).apply {
@@ -1827,7 +1821,7 @@ class MainActivity : Activity() {
         gestureCard.addView(text("GESTURES", 13f, cSub, true))
         gestureCard.addView(text("Swipe sideways: home pages · Long-press empty space: edit · " +
             "Swipe up on an icon: its assigned app. Lock/shade/recents/screenshot need the " +
-            "optional accessibility service.", 14f, cSub))
+            "phone gestures for lock/shade (removed for Play Protect).", 14f, cSub))
         gestureCard.addView(settingRow("Swipe up", "", actionButton(state.swipeUpAction) { state.swipeUpAction = it }))
         gestureCard.addView(settingRow("Swipe down", "", actionButton(state.swipeDownAction) { state.swipeDownAction = it }))
         gestureCard.addView(settingRow("Double-tap", "", actionButton(state.doubleTapAction) {
@@ -1836,7 +1830,7 @@ class MainActivity : Activity() {
         gestureCard.addView(settingRow("Pinch out", "Fingers apart", actionButton(state.pinchOutAction) { state.pinchOutAction = it }))
         gestureCard.addView(settingRow("Two-finger swipe up", "", actionButton(state.twoFingerUpAction) { state.twoFingerUpAction = it }))
         gestureCard.addView(settingRow("Two-finger swipe down", "", actionButton(state.twoFingerDownAction) { state.twoFingerDownAction = it }))
-        gestureCard.addView(button("Set up lock/shade gestures") { showAccessibilitySetup("lock") })
+        gestureCard.addView(button("About lock/shade gestures") { showAccessibilitySetup("lock") })
         gestureCard.addView(spacer(6))
         gestureCard.addView(text(
             "Honest limit: Samsung (and other) system gesture bars own swipes from the very screen edge. " +
@@ -1898,25 +1892,18 @@ class MainActivity : Activity() {
             toggle(state.showBatteryCard, "Battery card") { state.showBatteryCard = it; render() }))
         cardsCard.addView(settingRow("Weather card", "No API key/account — opens weather app/search",
             toggle(state.showWeatherCard, "Weather card") { state.showWeatherCard = it; render() }))
-        cardsCard.addView(settingRow("Calendar card", "Next event needs calendar permission",
+        cardsCard.addView(settingRow("Calendar card", "Opens calendar; event reading off in v1.0.1",
             toggle(state.showCalendarCard, "Calendar card") {
-                state.showCalendarCard = it
-                if (it) requestPermissionIfNeeded(Manifest.permission.READ_CALENDAR)
-                render()
+                state.showCalendarCard = it; render()
             }))
         cardsCard.addView(settingRow("Quick toggles", "Wi-Fi, Bluetooth, torch and more",
             toggle(state.showQuickToggles, "Quick toggles") { state.showQuickToggles = it; render() }))
-        cardsCard.addView(settingRow("Notification badges", "Dot, count or off (needs Notification Access)",
+        cardsCard.addView(settingRow("Notification badges", "Off in v1.0.1 (Play Protect install fix)",
             cycleButton(state.badgeStyle, listOf("dot", "count", "off")) { state.badgeStyle = it }))
-        cardsCard.addView(button(
-            if (BadgeService.connected) "✓ Notification access on (counts only)"
-            else "Turn on notification access for badges") {
-            openSettingsIntent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
-        })
-        cardsCard.addView(settingRow("Search contacts", "Optional contacts permission, search only",
+        cardsCard.addView(text("Badges are off in v1.0.1 — notification access was removed so Play Protect lets Aura GX6 install.", 13f, cSub))
+        cardsCard.addView(settingRow("Search contacts", "Off in v1.0.1 (Play Protect install fix)",
             toggle(state.searchContacts, "Search contacts") {
-                state.searchContacts = it
-                if (it) requestPermissionIfNeeded(Manifest.permission.READ_CONTACTS)
+                state.searchContacts = false
             }))
         cardsCard.addView(settingRow("Search settings & actions", "Wi-Fi, wallpaper, widgets… in search",
             toggle(state.searchSettings, "Search settings") { state.searchSettings = it }))

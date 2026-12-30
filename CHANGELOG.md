@@ -2,6 +2,17 @@
 
 Created by **GeniusX6 (Adhip Pandey)**. Free and unlimited.
 
+## 1.0.1 — 30 Dec 2026
+
+Play Protect install fix. Google Play Protect hard-blocked sideload
+install of v1.0 ("can request access to sensitive data", no Install
+anyway) because of the accessibility lock service, notification
+listener (badges) and READ_CONTACTS/READ_CALENDAR permissions.
+All four removed from the manifest; services deleted. Impact:
+lock/shade/recents/screenshot gestures, notification badges,
+contacts search and calendar next-event are off in this build and
+explain themselves in Settings. Everything else unchanged.
+
 ## 1.0 — 30 Dec 2026
 
 First release of Aura GX6. Premium look for any cheap Android phone,

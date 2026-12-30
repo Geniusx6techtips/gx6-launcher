@@ -1,0 +1,1 @@
+Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so Aura GX6 installs clean. Those features are off in this build; core launcher unchanged.
