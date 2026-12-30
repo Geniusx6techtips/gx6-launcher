@@ -134,6 +134,30 @@ fun main() {
     check("import xml dock+page", impXml.dock == mutableListOf("com.a/com.a.Main") &&
         impXml.home.any { it.ref == "com.b/com.b.Main" && it.page == 1 })
 
+    // v1.0.2 crash hardening: corrupt state, safe mode, deep JSON
+    val corrupt = LauncherState()
+    corrupt.home.add(HomeItem("bogus", "x/.X")); corrupt.home.add(HomeItem.app(""))
+    corrupt.home.add(HomeItem.app("a/.A")); corrupt.dock.add(""); corrupt.dock.add("b/.B")
+    corrupt.widgetIds.add(-5); corrupt.widgetIds.add(9); corrupt.iconPackPkg = "notapackage"
+    corrupt.folders.add(Folder("f1", "One", mutableListOf("a/.A", "", "a/.A")))
+    corrupt.folders.add(Folder("f1", "Dupe", mutableListOf("b/.B")))
+    Core.clampState(corrupt)
+    check("corrupt home sanitised", corrupt.home.size == 1 && corrupt.home[0].ref == "a/.A")
+    check("corrupt dock/widgets sanitised", corrupt.dock == mutableListOf("b/.B") && corrupt.widgetIds == mutableListOf(9))
+    check("corrupt folders deduped", corrupt.folders.size == 1 && corrupt.folders[0].apps == mutableListOf("a/.A"))
+    check("bad icon pack cleared", corrupt.iconPackPkg == "")
+    val deep = "{\"app\":\"gx6-launcher\",\"x\":" + "[".repeat(5000) + "]".repeat(5000) + "}"
+    check("deep json rejected not crash", Core.fromJson(deep) == null)
+    check("wrong-type json rejected/safe", Core.fromJson(
+        "{\"app\":\"gx6-launcher\",\"columns\":\"wide\",\"home\":\"nope\",\"folders\":[42]}") != null)
+    val safe = LauncherState(showServiceCards = true, showQuickToggles = true,
+        iconPackPkg = "com.pack", wallpaperBlur = true, badgeStyle = "count")
+    safe.widgetIds.add(3)
+    Core.safeModeState(safe)
+    check("safe mode features off", !safe.showServiceCards && !safe.showQuickToggles &&
+        safe.iconPackPkg == "" && !safe.wallpaperBlur && safe.badgeStyle == "off" && safe.widgetIds.isEmpty())
+    check("crash summary", Core.crashSummary("1.0.2", "render", "boom").contains("1.0.2"))
+
     println("RESULT passed=$passed failed=$failed")
     if (failed > 0) kotlin.system.exitProcess(1)
     println("ALL TESTS PASSED")

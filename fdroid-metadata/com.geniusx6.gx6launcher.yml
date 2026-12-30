@@ -20,5 +20,5 @@ Description: |-
   Full backup/restore of layout and settings as one JSON file, with share, auto backup restore points and schedule. No ads, no account, no tracking. The only internet use is the optional update check against GitHub Releases. Free and unlimited, smooth on cheap 2-3 GB RAM phones, Android 7.0+.
   
   Aura GX6 by GeniusX6 (Adhip Pandey) is an independent, unofficial app. It is not affiliated with, endorsed by, or sponsored by Apple, Samsung, Google, Huawei or any other launcher maker. All features are original implementations; no other launcher's code, assets or trade dress is copied.
-CurrentVersion: '1.0'
-CurrentVersionCode: 1
+CurrentVersion: '1.0.2'
+CurrentVersionCode: 3

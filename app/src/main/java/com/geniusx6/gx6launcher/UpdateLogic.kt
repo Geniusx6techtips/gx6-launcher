@@ -92,7 +92,7 @@ object UpdateLogic {
     fun parseRelease(json: String): ReleaseInfo? {
         val root = try {
             MiniJson.parse(json) as? Map<*, *> ?: return null
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             return null
         }
         val tag = (root["tag_name"] as? String)?.takeIf { it.isNotBlank() } ?: return null

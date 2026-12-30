@@ -79,7 +79,7 @@ data class AppEntry(val key: String, val label: String, val pkg: String, val cls
 
 class MainActivity : Activity() {
     companion object {
-        const val VERSION = "1.0.1"
+        const val VERSION = "1.0.2"
         const val REPO = "Geniusx6techtips/gx6-launcher"
         private const val REQ_BIND_WIDGET = 41
         private const val REQ_CONFIG_WIDGET = 42
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         private const val REQ_HOME_ROLE = 45
         private const val REQ_IMPORT_FOREIGN = 46
         private const val REQ_PERM = 47
-        const val WHATS_NEW = "Aura GX6 1.0.1 — Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so the app installs clean. Core launcher unchanged.\nAura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
+        const val WHATS_NEW = "Aura GX6 1.0.2 — crash fix: safe-mode fallback home, crash log in Settings (view/share), every optional startup feature guarded so one bad icon/widget/card cannot close the launcher.\nAura GX6 1.0.1 — Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so the app installs clean. Core launcher unchanged.\nAura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
             "• Copy your old launcher layout where Android allows (setup wizard,\n" +
             "  permitted favorites, or import its exported backup file)\n" +
             "• Multi-page home + dock pages, large/small folders, app library\n" +
@@ -120,8 +120,12 @@ class MainActivity : Activity() {
     private var iconPackMap: Map<String, String>? = null // component -> drawable name
     private var iconPackFor = ""
     private lateinit var root: FrameLayout
-    private lateinit var widgetManager: AppWidgetManager
-    private lateinit var widgetHost: AppWidgetHost
+    private var widgetManager: AppWidgetManager? = null
+    private var widgetHost: AppWidgetHost? = null
+    private var resumed = false
+    private var safeMode = false
+    private var safeReason = ""
+
     private var pendingWidgetId = -1
     private val handler = Handler(Looper.getMainLooper())
     private var clockTick: Runnable? = null
@@ -165,29 +169,133 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        state = loadState()
-        widgetManager = AppWidgetManager.getInstance(this)
-        widgetHost = AppWidgetHost(this, 1024)
+        installCrashHandler()
         root = FrameLayout(this)
-        setContentView(root)
-        loadApps()
-        if (!state.seeded) seedHome()
-        pruneMissing()
+        try { setContentView(root) } catch (t: Throwable) { logCrash("setContentView", t) }
+        // If the previous launch died with an uncaught crash, come up in
+        // safe mode first: a working home beats a crash loop.
+        try {
+            val flag = File(filesDir, "crash.flag")
+            if (flag.exists()) {
+                safeMode = true
+                safeReason = "Aura GX6 closed unexpectedly last time, so it opened in safe mode."
+                flag.delete()
+            }
+        } catch (t: Throwable) { logCrash("crash-flag", t) }
+        try { state = loadState() } catch (t: Throwable) {
+            logCrash("loadState", t); state = LauncherState()
+        }
+        try { Core.clampState(state) } catch (t: Throwable) {
+            logCrash("clampState", t); state = LauncherState()
+        }
+        try { widgetManager = AppWidgetManager.getInstance(this) } catch (t: Throwable) { logCrash("widgetManager", t) }
+        try { widgetHost = AppWidgetHost(this, 1024) } catch (t: Throwable) { logCrash("widgetHost", t) }
+        try { loadApps() } catch (t: Throwable) { logCrash("loadApps", t); apps = emptyList(); byKey = emptyMap() }
+        try { if (!state.seeded) seedHome() } catch (t: Throwable) { logCrash("seedHome", t); state.seeded = true }
+        try { pruneMissing() } catch (t: Throwable) { logCrash("pruneMissing", t) }
         render()
-        if (!state.wizardDone) handler.postDelayed({ showSetupWizard() }, 600)
-        else if (!state.tipsSeen) handler.postDelayed({ showTips() }, 600)
+        if (!safeMode) {
+            handler.postDelayed({
+                if (resumed && !isFinishing && !isDestroyed) {
+                    try {
+                        if (!state.wizardDone) showSetupWizard()
+                        else if (!state.tipsSeen) showTips()
+                    } catch (t: Throwable) { logCrash("welcome-dialog", t) }
+                }
+            }, 900)
+        }
     }
 
-    override fun onStart() { super.onStart(); try { widgetHost.startListening() } catch (e: Exception) {} }
-    override fun onStop() { super.onStop(); try { widgetHost.stopListening() } catch (e: Exception) {} }
+    override fun onStart() {
+        super.onStart()
+        try { widgetHost?.startListening() } catch (t: Throwable) { logCrash("widgetStartListening", t) }
+    }
+    override fun onStop() {
+        try { widgetHost?.stopListening() } catch (t: Throwable) { logCrash("widgetStopListening", t) }
+        super.onStop()
+    }
     override fun onResume() {
-        super.onResume(); loadApps(); pruneMissing(); render(); maybeAutoBackup()
-        // Quiet update check at most once a day.
-        val prefs = getSharedPreferences("gx6launcher", MODE_PRIVATE)
-        if (System.currentTimeMillis() - prefs.getLong("lastUpdateCheck", 0) > 24 * 3600_000L) {
-            prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
-            checkForUpdates(manual = false)
-        }
+        super.onResume(); resumed = true
+        if (!::state.isInitialized || !::root.isInitialized) return
+        try { loadApps() } catch (t: Throwable) { logCrash("resume-loadApps", t) }
+        try { pruneMissing() } catch (t: Throwable) { logCrash("resume-prune", t) }
+        render()
+        try { maybeAutoBackup() } catch (t: Throwable) { logCrash("autoBackup", t) }
+        // Quiet update check at most once a day, never in safe mode.
+        if (!safeMode) try {
+            val prefs = getSharedPreferences("gx6launcher", MODE_PRIVATE)
+            if (System.currentTimeMillis() - prefs.getLong("lastUpdateCheck", 0) > 24 * 3600_000L) {
+                prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+                checkForUpdates(manual = false)
+            }
+        } catch (t: Throwable) { logCrash("update-check-schedule", t) }
+    }
+    override fun onPause() { resumed = false; super.onPause() }
+
+    // ---------- crash log + safe mode (v1.0.2) ----------
+    private fun crashLogFile() = File(filesDir, "crash.log")
+    private fun logCrash(where: String, t: Throwable) {
+        try {
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            val entry = buildString {
+                append("[").append(stamp).append("] Aura GX6 v").append(VERSION)
+                append(" Android ").append(Build.VERSION.RELEASE)
+                append(" (API ").append(Build.VERSION.SDK_INT).append(") ")
+                append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+                append(" at ").append(where).append("\n")
+                append(t.javaClass.name).append(": ").append(t.message ?: "").append("\n")
+                for (el in t.stackTrace.take(25)) append("  at ").append(el.toString()).append("\n")
+                t.cause?.let { append("Caused by ").append(it.javaClass.name)
+                    .append(": ").append(it.message ?: "").append("\n") }
+                append("\n")
+            }
+            val f = crashLogFile()
+            val old = if (f.exists() && f.length() < 200_000) f.readText() else ""
+            f.writeText((old + entry).takeLast(200_000))
+        } catch (ignored: Throwable) { /* logging must never crash the launcher */ }
+    }
+    private fun installCrashHandler() {
+        try {
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, t ->
+                try {
+                    logCrash("uncaught:" + thread.name, t)
+                    File(filesDir, "crash.flag").writeText(
+                        System.currentTimeMillis().toString())
+                } catch (ignored: Throwable) {}
+                if (previous != null) previous.uncaughtException(thread, t)
+                else { android.os.Process.killProcess(android.os.Process.myPid()); System.exit(10) }
+            }
+        } catch (ignored: Throwable) {}
+    }
+    private fun crashLogText(): String = try {
+        val f = crashLogFile()
+        if (f.exists()) f.readText().takeLast(60_000) else "No crashes recorded. Aura GX6 v$VERSION."
+    } catch (t: Throwable) { "Crash log could not be read: ${t.message}" }
+    private fun shareCrashLog() {
+        try {
+            val dir = File(cacheDir, "backups").apply { mkdirs() }
+            val file = File(dir, "aura-gx6-crash.log")
+            file.writeText(crashLogText())
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, ApkProvider.uriFor(file))
+                putExtra(Intent.EXTRA_SUBJECT, "Aura GX6 crash log v$VERSION")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Share Aura GX6 crash log"))
+        } catch (t: Throwable) { toast("Could not share crash log") }
+    }
+    private fun resetLayoutKeepSettings() {
+        try { writeAutoBackup() } catch (t: Throwable) { logCrash("reset-backup", t) }
+        val keep = state
+        state = LauncherState(
+            theme = keep.theme, accent = keep.accent, columns = keep.columns,
+            rows = keep.rows, dockCount = keep.dockCount, seeded = false,
+            wizardDone = true, tipsSeen = true)
+        try { seedHome() } catch (t: Throwable) { logCrash("reset-seed", t); state.seeded = true }
+        save(); screen = "home"; render()
+        toast("Layout reset — restore point saved in Settings")
     }
 
     @Deprecated("Deprecated in Java")
@@ -201,6 +309,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        if (!::state.isInitialized || !::root.isInitialized) return
         screen = "home"; editMode = false; render()
     }
 
@@ -208,9 +317,18 @@ class MainActivity : Activity() {
     private fun stateFile() = File(filesDir, "layout.json")
     private fun loadState(): LauncherState {
         return try {
-            if (stateFile().exists()) Core.fromJson(stateFile().readText()) ?: LauncherState()
-            else LauncherState()
-        } catch (e: Exception) { LauncherState() }
+            val f = stateFile()
+            when {
+                !f.exists() -> LauncherState()
+                f.length() > 2_000_000 -> {
+                    // Corrupt/oversized layout must not take the launcher down.
+                    try { f.copyTo(File(filesDir, "layout-corrupt.json"), overwrite = true) }
+                    catch (ignored: Throwable) {}
+                    LauncherState()
+                }
+                else -> Core.fromJson(f.readText()) ?: LauncherState()
+            }
+        } catch (t: Throwable) { logCrash("loadState-read", t); LauncherState() }
     }
     private fun save() {
         Core.clampState(state)
@@ -246,18 +364,24 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved: List<ResolveInfo> = try {
             packageManager.queryIntentActivities(intent, 0)
-        } catch (e: Exception) { emptyList() }
+        } catch (t: Throwable) { logCrash("queryLauncherApps", t); emptyList() }
         val seen = mutableSetOf<String>()
         val list = mutableListOf<AppEntry>()
         for (ri in resolved) {
-            val pkg = ri.activityInfo.packageName; val cls = ri.activityInfo.name
-            val key = "$pkg/$cls"
-            if (!seen.add(key)) continue
-            val label = try { ri.loadLabel(packageManager).toString() } catch (e: Exception) { pkg }
-            val cat = if (Build.VERSION.SDK_INT >= 26) {
-                try { packageManager.getApplicationInfo(pkg, 0).category } catch (e: Exception) { -1 }
-            } else -1
-            list.add(AppEntry(key, label, pkg, cls, cat))
+            try {
+                val info = ri.activityInfo ?: continue
+                val pkg = info.packageName ?: continue
+                val cls = info.name ?: continue
+                val key = "$pkg/$cls"
+                if (!seen.add(key)) continue
+                val label = try { ri.loadLabel(packageManager)?.toString() ?: pkg }
+                    catch (t: Throwable) { pkg }
+                val cat = if (Build.VERSION.SDK_INT >= 26) {
+                    try { packageManager.getApplicationInfo(pkg, 0).category }
+                    catch (t: Throwable) { -1 }
+                } else -1
+                list.add(AppEntry(key, label.ifBlank { pkg }, pkg, cls, cat))
+            } catch (t: Throwable) { logCrash("loadApps-item", t) }
         }
         apps = list.sortedBy { it.label.lowercase() }
         byKey = apps.associateBy { it.key }
@@ -300,7 +424,7 @@ class MainActivity : Activity() {
         if (raw == null) raw = try {
             if (entry == null) null
             else packageManager.getActivityIcon(ComponentName(entry.pkg, entry.cls))
-        } catch (e: Exception) { null }
+        } catch (t: Throwable) { logCrash("activityIcon", t); null }
         val d = raw?.let { downsample(it, 144) }
         iconCache[cacheKey] = d; return d
     }
@@ -342,7 +466,7 @@ class MainActivity : Activity() {
                 }
                 event = parser.next()
             }
-        } catch (e: Exception) { /* pack without appfilter: system icons */ }
+        } catch (t: Throwable) { logCrash("iconPackMap", t) }
         return map
     }
 
@@ -365,7 +489,7 @@ class MainActivity : Activity() {
     }
 
     /** Render a drawable once into a small bitmap; cheap on low-end GPUs. */
-    private fun downsample(d: Drawable, maxPx: Int): Drawable {
+    private fun downsample(d: Drawable, maxPx: Int): Drawable? {
         return try {
             val w = d.intrinsicWidth; val h = d.intrinsicHeight
             if (w <= 0 || h <= 0 || (w <= maxPx && h <= maxPx)) return d
@@ -375,7 +499,7 @@ class MainActivity : Activity() {
             val canvas = Canvas(bmp)
             d.setBounds(0, 0, bmp.width, bmp.height); d.draw(canvas)
             BitmapDrawable(resources, bmp)
-        } catch (e: Exception) { d }
+        } catch (t: Throwable) { logCrash("iconDownsample", t); null }
     }
 
     private fun launch(key: String) {
@@ -438,7 +562,7 @@ class MainActivity : Activity() {
     /** Icon ImageView clipped to the chosen original shape. */
     private fun shapedIcon(key: String, sizeDp: Int): ImageView {
         val iv = ImageView(this)
-        iv.setImageDrawable(iconFor(key))
+        try { iv.setImageDrawable(iconFor(key)) } catch (t: Throwable) { logCrash("setIcon", t) }
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
         iv.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         val shape = state.iconShape
@@ -446,6 +570,7 @@ class MainActivity : Activity() {
         iv.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 val w = view.width; val h = view.height
+                if (w <= 0 || h <= 0) { outline.setRect(0, 0, maxOf(w,1), maxOf(h,1)); return }
                 when (shape) {
                     "circle" -> outline.setOval(0, 0, w, h)
                     "square" -> outline.setRect(0, 0, w, h)
@@ -467,15 +592,89 @@ class MainActivity : Activity() {
 
     // ---------- render dispatch ----------
     private fun render() {
-        clockTick?.let { handler.removeCallbacks(it) }; clockTick = null
-        root.removeAllViews()
-        window.statusBarColor = Color.TRANSPARENT
-        when (screen) {
-            "drawer" -> renderDrawer()
-            "library" -> renderLibrary()
-            "settings" -> renderSettings()
-            else -> renderHome()
+        if (!::root.isInitialized || !::state.isInitialized) return
+        try { clockTick?.let { handler.removeCallbacks(it) } } catch (t: Throwable) {}
+        clockTick = null
+        try {
+            root.removeAllViews()
+            try { window.statusBarColor = Color.TRANSPARENT } catch (t: Throwable) {}
+            if (safeMode && screen == "home") renderSafeHome()
+            else when (screen) {
+                "drawer" -> renderDrawer()
+                "library" -> renderLibrary()
+                "settings" -> renderSettings()
+                else -> renderHome()
+            }
+        } catch (t: Throwable) {
+            logCrash("render:$screen", t)
+            if (!safeMode) {
+                safeMode = true
+                safeReason = "Something on the home screen failed to draw, so Aura GX6 opened in safe mode."
+                screen = "home"
+                try { root.removeAllViews(); renderSafeHome() }
+                catch (t2: Throwable) { logCrash("renderSafeHome", t2); renderMinimalHome() }
+            } else {
+                try { root.removeAllViews(); renderMinimalHome() }
+                catch (t2: Throwable) { logCrash("renderMinimalHome", t2) }
+            }
         }
+    }
+
+    /** Safe-mode home: no widgets/cards/icon packs/gestures — just apps that open. */
+    private fun renderSafeHome() {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(cBg)
+            setPadding(dp(20), dp(36), dp(20), dp(16))
+        }
+        page.addView(text("Aura GX6 safe mode", 24f, cText, true))
+        page.addView(text(safeReason.ifBlank {
+            "Optional features are off so your home screen always opens." }, 14f, cSub))
+        page.addView(spacer(10))
+        page.addView(row(
+            button("Try normal home", primary = true) {
+                safeMode = false; safeReason = ""; screen = "home"; render()
+            },
+            button("Settings") { screen = "settings"; render() }
+        ))
+        page.addView(spacer(8))
+        page.addView(row(
+            button("Reset layout") { resetLayoutKeepSettings() },
+            button("Share crash log") { shareCrashLog() }
+        ))
+        page.addView(spacer(12))
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val visible = apps.filter { it.key !in state.hidden }.take(120)
+        if (visible.isEmpty()) col.addView(text("No apps found yet. Open Settings or try normal home.", 15f, cText))
+        for (app in visible) {
+            val b = button(app.label) { launch(app.key) }
+            b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            col.addView(b); col.addView(spacer(6))
+        }
+        scroll.addView(col)
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(page, FrameLayout.LayoutParams(-1, -1))
+    }
+    private fun renderMinimalHome() {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE)
+            setPadding(dp(24), dp(48), dp(24), dp(24))
+        }
+        page.addView(TextView(this).apply {
+            text = "Aura GX6 safe mode\n\nTap Settings, or share the crash log so this can be fixed."
+            textSize = 18f; setTextColor(Color.BLACK)
+        })
+        page.addView(spacer(16))
+        page.addView(button("Settings", primary = true) { screen = "settings"; render() })
+        page.addView(spacer(8))
+        page.addView(button("Share crash log") { shareCrashLog() })
+        root.addView(page, FrameLayout.LayoutParams(-1, -1))
+    }
+    /** Run an optional home section; a failure skips that section, never the launcher. */
+    private fun optionalSection(name: String, page: LinearLayout, build: () -> View?) {
+        try { build()?.let { page.addView(it); page.addView(spacer(10)) } }
+        catch (t: Throwable) { logCrash("home-section:$name", t) }
     }
 
     private fun solidPage(title: String, subtitle: String? = null): LinearLayout {
@@ -544,29 +743,30 @@ class MainActivity : Activity() {
             ))
             page.addView(bar); page.addView(spacer(10))
         } else {
-            if (state.searchBarStyle != "hidden") { page.addView(searchBar()); page.addView(spacer(10)) }
-            if (state.showServiceCards) { page.addView(serviceCards()); page.addView(spacer(10)) }
-            if (state.showQuickToggles) { page.addView(quickToggles()); page.addView(spacer(10)) }
+            if (state.searchBarStyle != "hidden") optionalSection("search", page) { searchBar() }
+            if (state.showServiceCards) optionalSection("serviceCards", page) { serviceCards() }
+            if (state.showQuickToggles) optionalSection("quickToggles", page) { quickToggles() }
         }
 
         // Widgets (optionally stacked: one visible, tap ‹ › to flip)
-        val widgetIds = state.widgetIds.filter { id ->
-            try { widgetManager.getAppWidgetInfo(id) != null } catch (e: Exception) { false }
+        val wm = widgetManager; val wh = widgetHost
+        val widgetIds = if (wm == null || wh == null) emptyList() else state.widgetIds.filter { id ->
+            try { wm.getAppWidgetInfo(id) != null } catch (t: Throwable) { logCrash("widgetInfo", t); false }
         }
         if (widgetIds.isNotEmpty()) {
             val shown = if (state.widgetStack)
                 listOf(widgetIds[state.widgetStackIndex.coerceIn(0, widgetIds.size - 1)]) else widgetIds
             val wcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             for (id in shown) {
-                val info = widgetManager.getAppWidgetInfo(id) ?: continue
+                val info = try { wm!!.getAppWidgetInfo(id) } catch (t: Throwable) { null } ?: continue
                 val hostView: AppWidgetHostView = try {
-                    widgetHost.createView(this, id, info)
-                } catch (e: Exception) { continue }
-                hostView.setAppWidget(id, info)
+                    val hv = wh!!.createView(this, id, info)
+                    hv.setAppWidget(id, info); hv
+                } catch (t: Throwable) { logCrash("widgetCreateView", t); continue }
                 val heightDp = state.widgetHeights[id] ?: maxOf(info.minHeight, 110).coerceAtMost(260)
                 hostView.layoutParams = LinearLayout.LayoutParams(-1, dp(heightDp))
                 hostView.contentDescription =
-                    "Widget: ${info.loadLabel(packageManager)}. Long-press for resize, stack and remove options."
+                    "Widget: ${try { info.loadLabel(packageManager) } catch (t: Throwable) { "widget" }}. Long-press for resize, stack and remove options."
                 hostView.setOnLongClickListener { widgetMenu(id); true }
                 val wrap = FrameLayout(this).apply {
                     background = roundedBg(Color.argb(if (dark) 150 else 200, Color.red(cCard), Color.green(cCard), Color.blue(cCard)), 20, cStroke)
@@ -598,7 +798,10 @@ class MainActivity : Activity() {
         val grid = GridLayout(this).apply { columnCount = state.columns }
         val items = state.home.withIndex().filter { it.value.page == state.currentPage }
         for ((index, item) in items) {
-            val cell = homeCell(item, index)
+            val cell = try { homeCell(item, index) } catch (t: Throwable) {
+                logCrash("homeCell", t)
+                button(appLabel(item.ref)) { if (item.kind == "app") launch(item.ref) }
+            }
             val large = item.kind == "folder" && (state.folder(item.ref)?.large == true)
             val lp = GridLayout.LayoutParams().apply {
                 width = 0; height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -648,7 +851,10 @@ class MainActivity : Activity() {
                 } catch (e: Exception) {}
             }
             for (key in dockKeys) {
-                dockBar.addView(appCell(key, inDock = true),
+                val cell = try { appCell(key, inDock = true) } catch (t: Throwable) {
+                    logCrash("dockCell", t); button(appLabel(key)) { launch(key) }
+                }
+                dockBar.addView(cell,
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
             if (dockKeys.isEmpty())
@@ -671,7 +877,7 @@ class MainActivity : Activity() {
             button("Settings") { screen = "settings"; render() }
         ))
 
-        attachHomeGestures(page)
+        try { attachHomeGestures(page) } catch (t: Throwable) { logCrash("homeGestures", t) }
     }
 
     private fun searchBar(): View {
@@ -1921,6 +2127,38 @@ class MainActivity : Activity() {
         ))
         col.addView(updateCard); col.addView(spacer(10))
 
+        val crashCard = card()
+        crashCard.addView(text("CRASH LOG & SAFE MODE", 13f, cSub, true))
+        crashCard.addView(text(
+            if (safeMode) "Safe mode is on: widgets, cards and gestures are off so home always opens."
+            else "If Aura GX6 ever closes unexpectedly, it reopens in safe mode and saves a crash log here.",
+            14f, cSub))
+        crashCard.addView(spacer(8))
+        crashCard.addView(row(
+            button("View crash log") {
+                AlertDialog.Builder(this).setTitle("Aura GX6 crash log")
+                    .setMessage(crashLogText().takeLast(8000))
+                    .setPositiveButton("Share") { _, _ -> shareCrashLog() }
+                    .setNegativeButton("Close", null).show()
+            },
+            button("Share crash log", primary = true) { shareCrashLog() }
+        ))
+        crashCard.addView(spacer(8))
+        crashCard.addView(row(
+            button(if (safeMode) "Try normal home" else "Open safe mode") {
+                safeMode = !safeMode
+                safeReason = if (safeMode) "Safe mode turned on in Settings." else ""
+                screen = "home"; render()
+            },
+            button("Reset layout") { resetLayoutKeepSettings() }
+        ))
+        crashCard.addView(spacer(8))
+        crashCard.addView(button("Clear crash log") {
+            try { crashLogFile().delete() } catch (t: Throwable) {}
+            toast("Crash log cleared")
+        })
+        col.addView(crashCard); col.addView(spacer(10))
+
         val aboutCard = card()
         aboutCard.addView(text("ABOUT", 13f, cSub, true))
         aboutCard.addView(text("Aura GX6 v$VERSION\nCreated by GeniusX6 (Adhip Pandey).\nFree and unlimited. MIT licence.", 15f, cText))
@@ -1966,6 +2204,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTips() {
+        if (isFinishing || isDestroyed || !resumed) return
         AlertDialog.Builder(this)
             .setTitle("Welcome to Aura GX6")
             .setMessage(
@@ -2026,7 +2265,7 @@ class MainActivity : Activity() {
 
     // ---------- widgets ----------
     private fun showWidgetPicker() {
-        val providers: List<AppWidgetProviderInfo> = try { widgetManager.installedProviders } catch (e: Exception) { emptyList() }
+        val providers: List<AppWidgetProviderInfo> = try { widgetManager?.installedProviders ?: emptyList() } catch (t: Throwable) { logCrash("widgetProviders", t); emptyList() }
         if (providers.isEmpty()) {
             AlertDialog.Builder(this).setTitle("Widgets")
                 .setMessage("No widgets found on this phone. Install an app that offers widgets, then try again.")
@@ -2045,12 +2284,13 @@ class MainActivity : Activity() {
     }
 
     private fun bindWidget(info: AppWidgetProviderInfo) {
-        val id = try { widgetHost.allocateAppWidgetId() } catch (e: Exception) {
+        val host = widgetHost ?: run { toast("Widgets are not available right now"); return }
+        val id = try { host.allocateAppWidgetId() } catch (t: Throwable) { logCrash("widgetAllocate", t);
             toast("Could not allocate a widget slot"); return
         }
         pendingWidgetId = id
         val allowed = if (Build.VERSION.SDK_INT >= 26) try {
-            widgetManager.bindAppWidgetIdIfAllowed(id, info.provider)
+            (widgetManager?.bindAppWidgetIdIfAllowed(id, info.provider) ?: false)
         } catch (e: Exception) { false } else false // older Android: consent intent below
         if (allowed) finishWidgetBind(id, info)
         else {
@@ -2062,17 +2302,17 @@ class MainActivity : Activity() {
                 }
                 startActivityForResult(intent, REQ_BIND_WIDGET)
             } catch (e: Exception) {
-                try { widgetHost.deleteAppWidgetId(id) } catch (e2: Exception) {}
+                try { widgetHost?.deleteAppWidgetId(id) } catch (t: Throwable) {}
                 toast("Widget binding was not allowed. Some phones (incl. Samsung) need Aura GX6 set as default home first.")
             }
         }
     }
 
     private fun finishWidgetBind(id: Int, info: AppWidgetProviderInfo?) {
-        val providerInfo = info ?: try { widgetManager.getAppWidgetInfo(id) } catch (e: Exception) { null }
+        val providerInfo = info ?: try { widgetManager?.getAppWidgetInfo(id) } catch (t: Throwable) { null }
         if (providerInfo?.configure != null) {
             try {
-                widgetHost.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIG_WIDGET, null)
+                (widgetHost ?: throw IllegalStateException("No widget host")).startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIG_WIDGET, null)
                 return
             } catch (e: Exception) { /* no configure screen needed */ }
         }
@@ -2082,12 +2322,13 @@ class MainActivity : Activity() {
 
     private fun removeWidget(id: Int) {
         state.widgetIds.remove(id)
-        try { widgetHost.deleteAppWidgetId(id) } catch (e: Exception) {}
+        try { widgetHost?.deleteAppWidgetId(id) } catch (t: Throwable) {}
         save(); render(); toast("Widget removed")
     }
 
     // ---------- copy old launcher layout / setup wizard ----------
     private fun showSetupWizard() {
+        if (isFinishing || isDestroyed || !resumed) return
         AlertDialog.Builder(this)
             .setTitle("Welcome to Aura GX6")
             .setMessage("Premium look for any cheap Android phone — free.\n\n" +
@@ -2372,7 +2613,7 @@ class MainActivity : Activity() {
             REQ_BIND_WIDGET -> {
                 if (resultCode == RESULT_OK && pendingWidgetId >= 0) finishWidgetBind(pendingWidgetId, null)
                 else {
-                    if (pendingWidgetId >= 0) try { widgetHost.deleteAppWidgetId(pendingWidgetId) } catch (e: Exception) {}
+                    if (pendingWidgetId >= 0) try { widgetHost?.deleteAppWidgetId(pendingWidgetId) } catch (t: Throwable) {}
                     toast("Widget not added — binding was declined")
                 }
                 pendingWidgetId = -1
@@ -2382,7 +2623,7 @@ class MainActivity : Activity() {
                     if (pendingWidgetId !in state.widgetIds) state.widgetIds.add(pendingWidgetId)
                     save(); screen = "home"; render()
                 } else if (pendingWidgetId >= 0) {
-                    try { widgetHost.deleteAppWidgetId(pendingWidgetId) } catch (e: Exception) {}
+                    try { widgetHost?.deleteAppWidgetId(pendingWidgetId) } catch (t: Throwable) {}
                     toast("Widget setup cancelled")
                 }
                 pendingWidgetId = -1
@@ -2468,6 +2709,7 @@ class MainActivity : Activity() {
                 message = "Update check failed — no connection? (${e.message})"
             }
             handler.post {
+                if (isFinishing || isDestroyed) return@post
                 val rel = release
                 when {
                     rel != null && UpdateLogic.isNewer(rel.version, VERSION) -> showUpdateDialog(rel)
@@ -2513,6 +2755,7 @@ class MainActivity : Activity() {
                 conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
                 conn.disconnect()
                 handler.post {
+                    if (isFinishing || isDestroyed) return@post
                     try {
                         val intent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(ApkProvider.uriFor(file), "application/vnd.android.package-archive")

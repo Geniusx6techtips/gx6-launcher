@@ -2,6 +2,20 @@
 
 Created by **GeniusX6 (Adhip Pandey)**. Free and unlimited.
 
+## 1.0.2 — 31 Dec 2026
+
+Crash fix. Aura GX6 closed on open on a Samsung S26 Ultra
+("closed because this app has a bug"). Root cause not proven without
+a device log, so the whole startup path is hardened: uncaught-crash
+handler writes a crash log and reopens in safe mode next launch;
+render failures fall back to a safe-mode home (apps list, Settings,
+reset layout, share crash log) instead of closing; every optional
+section (service cards, widgets, icons/icon packs, dock, grid cells,
+gestures, welcome/update dialogs) is individually guarded; corrupt or
+oversized layout data is sanitised/reset instead of crashing; widget
+host/manager are nullable. Settings gains Crash log & safe mode
+(view/share/clear, open safe mode, reset layout).
+
 ## 1.0.1 — 30 Dec 2026
 
 Play Protect install fix. Google Play Protect hard-blocked sideload

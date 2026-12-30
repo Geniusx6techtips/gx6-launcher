@@ -173,7 +173,21 @@ object Core {
             f.apps.clear(); f.apps.addAll(dedup)
             if (f.name.isBlank()) f.name = "Folder"
         }
-        s.widgetIds = s.widgetIds.distinct().toMutableList()
+        s.widgetIds = s.widgetIds.filter { it >= 0 }.distinct().take(12).toMutableList()
+        s.widgetHeights.entries.removeAll { it.key < 0 }
+        // Corrupt/foreign state must never crash startup: drop nonsense refs.
+        s.home = s.home.filter { it.ref.isNotBlank() && it.kind in listOf("app", "folder", "shortcut") }
+            .take(200).toMutableList()
+        s.dock = s.dock.filter { it.isNotBlank() }.toMutableList()
+        s.dockExtra = s.dockExtra.filter { it.isNotBlank() }.toMutableList()
+        val folderIds = mutableSetOf<String>()
+        s.folders = s.folders.filter { it.id.isNotBlank() && folderIds.add(it.id) }
+            .take(60).toMutableList()
+        for (f in s.folders) {
+            val clean = f.apps.filter { it.isNotBlank() }.distinct().take(MAX_FOLDER_APPS)
+            f.apps.clear(); f.apps.addAll(clean)
+        }
+        if (s.iconPackPkg.isNotBlank() && !s.iconPackPkg.contains('.')) s.iconPackPkg = ""
         return s
     }
 
@@ -356,7 +370,7 @@ object Core {
     }
 
     fun fromJson(text: String): LauncherState? {
-        val root = try { MiniJson.parse(text) as? Map<*, *> ?: return null } catch (e: Exception) { return null }
+        val root = try { MiniJson.parse(text) as? Map<*, *> ?: return null } catch (t: Throwable) { return null }
         if ((root["app"] as? String) != "gx6-launcher") return null
         val s = LauncherState()
         fun int(k: String, d: Int) = (root[k] as? Number)?.toInt() ?: d
@@ -540,7 +554,7 @@ object Core {
                 is String -> if (node.contains('/')) add(node, context, page)
             }
         }
-        val parsed = try { MiniJson.parse(text) } catch (e: Exception) { null }
+        val parsed = try { MiniJson.parse(text) } catch (t: Throwable) { null }
         if (parsed != null) walk(parsed, "home", 0, 0)
         if (out.found == 0) {
             // XML / plain-text exports: component attributes in file order.
@@ -570,6 +584,18 @@ object Core {
         s.currentPage = 0; s.seeded = true
         clampState(s)
     }
+
+    /** State with every optional/crash-prone feature off; used by safe mode. */
+    fun safeModeState(s: LauncherState): LauncherState {
+        s.widgetIds.clear(); s.widgetHeights.clear(); s.widgetStack = false
+        s.iconPackPkg = ""; s.wallpaperBlur = false; s.dockBlur = false
+        s.showServiceCards = false; s.showQuickToggles = false
+        s.showWeatherCard = false; s.showCalendarCard = false
+        s.badgeStyle = "off"; s.searchContacts = false
+        return clampState(s)
+    }
+    fun crashSummary(version: String, where: String, error: String): String =
+        "Aura GX6 v" + version + " at " + where + ": " + error.take(300)
 
     private fun q(v: String): String {
         val sb = StringBuilder("\"")
