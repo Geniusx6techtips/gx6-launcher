@@ -20,8 +20,8 @@ export ANDROID_SDK_ROOT JAVA_HOME KOTLINC
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
   PATH="$JAVA_HOME/bin:$PATH"; export PATH
 fi
-VERSION_CODE=5
-VERSION_NAME="2.0.0"
+VERSION_CODE=6
+VERSION_NAME="3.0.0"
 BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
 ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
 KOTLINC="${KOTLINC:-kotlinc}"

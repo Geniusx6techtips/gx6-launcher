@@ -2,6 +2,41 @@
 
 Created by **GeniusX6 (Adhip Pandey)**. Free and unlimited.
 
+## 3.0.0 — 31 Dec 2026
+
+Best-in-class pass on top of the 2.0 stability rebuild. Same package,
+signer, layout, settings, backup/restore, layout copy/import and safe
+mode — installs over 2.0.0. Original design throughout; generic
+launcher features only, no other launcher's code/assets/branding.
+
+- **Feel**: pages follow your finger 1:1 with edge resistance and
+  spring-back (drag past 22% or fling to turn); drawer/library slide
+  up with deceleration; icon press scale, scale-up app launch
+  transition, folder zoom-in, edit-mode jiggle, haptics on drag/drop/
+  folder (toggleable). Animations full/reduced/off.
+- **Editing**: long-press any home/dock icon to drag it — centre-drop
+  on an app creates a folder, drop on a folder adds to it, edge-drop
+  reorders, drop on the dock moves it there, hold at the screen edge
+  to flip page, drop on empty space to move to page end. Page menu:
+  go to page, set home page, move page left/right, add/remove page
+  (icons kept). Widget size presets (small/medium/large/XL) plus
+  taller/shorter.
+- **Drawer**: A–Z scrubber rail (slide to jump), Suggested
+  (recent+frequent) row, instant ranked search (exact/prefix/word/
+  initials/subsequence/package, one-pass — no quadratic scan),
+  solid/frosted/clear drawer background, web-search row optional.
+- **Look**: one-tap presets Clean/Pro/Compact/Large (presentation
+  only, layout untouched), wallpaper-dynamic accent colour,
+  hexagon/diamond icon shapes, 1–2 label lines, landscape/tablet/
+  foldable wider grids.
+- **Settings search**: type to find any setting, tap to jump to its
+  section. New controls for presets, home page, label lines, alphabet
+  rail, drawer background, web search, haptics, animations.
+- **Stability**: colour/density cached (no parseColor or wallpaper IPC
+  in draw/touch paths), stress tests (5,000-app search, mega-state
+  clamp, package-churn signatures), safe mode and Play Protect
+  permission set unchanged, F-Droid flavour intact.
+
 ## 2.0.0 — 31 Dec 2026
 
 Stability rebuild after real-device feedback ("unstable", settings hard

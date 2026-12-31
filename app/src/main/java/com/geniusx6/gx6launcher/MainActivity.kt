@@ -1,4 +1,4 @@
-// Aura GX6 v2.0 — premium-look home screen for any Android phone,
+// Aura GX6 v3.0 — premium-look home screen for any Android phone,
 // even cheap 2-3GB RAM ones, free. By GeniusX6 (Adhip Pandey).
 // Clean/elegant zero-setup default; deep pro customisation in Settings.
 // No heavy libraries or animations, no background services draining battery.
@@ -9,6 +9,7 @@
 package com.geniusx6.gx6launcher
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.WallpaperManager
 import android.app.role.RoleManager
@@ -56,6 +57,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.HapticFeedbackConstants
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -80,7 +84,7 @@ data class AppEntry(val key: String, val label: String, val pkg: String, val cls
 
 class MainActivity : Activity() {
     companion object {
-        const val VERSION = "2.0.0"
+        const val VERSION = "3.0.0"
         const val REPO = "Geniusx6techtips/gx6-launcher"
         private const val REQ_BIND_WIDGET = 41
         private const val REQ_CONFIG_WIDGET = 42
@@ -89,7 +93,7 @@ class MainActivity : Activity() {
         private const val REQ_HOME_ROLE = 45
         private const val REQ_IMPORT_FOREIGN = 46
         private const val REQ_PERM = 47
-        const val WHATS_NEW = "Aura GX6 2.0.0 — stability rebuild: icons and the app list load in the background, the drawer/library recycle cells instead of building every app at once, returning home no longer reloads or redraws everything, layout saves are atomic and off the UI thread, widgets are reused, page changes animate in place, and gestures ignore the screen edges so Samsung back/home gestures win. Same layout, settings, backup and safe mode.\nAura GX6 1.1.0 — professional home redesign: clear wallpaper (no white wash), normal-size icons, slim search, elegant clock, frosted dock, tiny page dots. Bottom button bar, page arrows and Dock label removed — swipe up for apps, swipe past last page for library, long-press empty space for edit/settings.\nAura GX6 1.0.2 — crash fix: safe-mode fallback home, crash log in Settings (view/share), every optional startup feature guarded so one bad icon/widget/card cannot close the launcher.\nAura GX6 1.0.1 — Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so the app installs clean. Core launcher unchanged.\nAura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
+        const val WHATS_NEW = "Aura GX6 3.0.0 — best-in-class pass: pages follow your finger with edge resistance, drag icons onto each other to make folders (drop on a folder to add, drag to screen edge to change page, drop on the dock), edit-mode jiggle, press/launch/folder animations with haptics, A–Z scrubber rail and smarter instant search in the drawer, one-tap presets (Clean/Pro/Compact/Large), wallpaper-dynamic accent, hexagon/diamond icon shapes, frosted/clear drawer, settings search, page management with a chosen home page, widget size presets, landscape/tablet grids. Same layout, settings, backup, signer and safe mode — installs over 2.0.0.\nAura GX6 2.0.0 — stability rebuild: icons and the app list load in the background, the drawer/library recycle cells instead of building every app at once, returning home no longer reloads or redraws everything, layout saves are atomic and off the UI thread, widgets are reused, page changes animate in place, and gestures ignore the screen edges so Samsung back/home gestures win. Same layout, settings, backup and safe mode.\nAura GX6 1.1.0 — professional home redesign: clear wallpaper (no white wash), normal-size icons, slim search, elegant clock, frosted dock, tiny page dots. Bottom button bar, page arrows and Dock label removed — swipe up for apps, swipe past last page for library, long-press empty space for edit/settings.\nAura GX6 1.0.2 — crash fix: safe-mode fallback home, crash log in Settings (view/share), every optional startup feature guarded so one bad icon/widget/card cannot close the launcher.\nAura GX6 1.0.1 — Play Protect install fix: accessibility lock, notification badges, contacts/calendar permissions removed so the app installs clean. Core launcher unchanged.\nAura GX6 1.0 — premium look for any cheap Android phone, free. First release.\n" +
             "• Copy your old launcher layout where Android allows (setup wizard,\n" +
             "  permitted favorites, or import its exported backup file)\n" +
             "• Multi-page home + dock pages, large/small folders, app library\n" +
@@ -135,6 +139,9 @@ class MainActivity : Activity() {
     private var homeDots: TextView? = null
     private var placeholderIcon: Bitmap? = null
     private var screen = "home" // home|drawer|library|settings
+    private var dragPageFlipAt = 0L
+    private var dragDropped = false
+    private var pageDragActive = false
     private var editMode = false
     private var drawerQuery = ""
     private var drawerFocusSearch = false
@@ -157,28 +164,60 @@ class MainActivity : Activity() {
     private var clockDateView: TextView? = null
 
     // GX design tokens (gx-design-system/DESIGN.md), light + dark.
-    private val dark: Boolean get() = when (state.theme) {
-        "dark", "amoled" -> true; "light" -> false
-        else -> (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private var densityCache = 0f
+    private var colourCacheKey = ""
+    private var cachedBg = 0; private var cachedCard = 0; private var cachedCard2 = 0
+    private var cachedText = 0; private var cachedSub = 0; private var cachedStroke = 0
+    private var cachedAccent = 0; private var cachedDark = false
+    private fun refreshColours() {
+        if (!::state.isInitialized) return
+        val key = listOf(state.theme, state.accent, state.customAccent, state.customBg,
+            state.customText, resources.configuration.uiMode.toString()).joinToString("|")
+        if (key == colourCacheKey) return
+        colourCacheKey = key
+        cachedDark = when (state.theme) {
+            "dark", "amoled" -> true; "light" -> false
+            else -> (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+        cachedBg = parseColour(state.customBg,
+            if (state.theme == "amoled") Color.BLACK else if (cachedDark) Color.parseColor("#070A12") else Color.parseColor("#F7F8FA"))
+        cachedCard = if (cachedDark) Color.parseColor("#11161F") else Color.WHITE
+        cachedCard2 = if (cachedDark) Color.parseColor("#1A2230") else Color.parseColor("#EEF1F5")
+        cachedText = parseColour(state.customText,
+            if (cachedDark) Color.parseColor("#F2F5F9") else Color.parseColor("#111827"))
+        cachedSub = if (cachedDark) Color.parseColor("#A8B3C2") else Color.parseColor("#475569")
+        cachedStroke = if (cachedDark) Color.parseColor("#232D3D") else Color.parseColor("#D9DEE7")
+        cachedAccent = when (state.accent) {
+            "sky" -> Color.parseColor("#0284C7"); "green" -> Color.parseColor("#15803D")
+            "violet" -> Color.parseColor("#7C3AED"); "amber" -> Color.parseColor("#D97706")
+            "pink" -> Color.parseColor("#DB2777")
+            "custom" -> parseColour(state.customAccent, Color.parseColor("#D81F26"))
+            "dynamic" -> wallpaperAccent()
+            else -> Color.parseColor("#D81F26")
+        }
     }
+    /** Accent from the current wallpaper (Android 8.1+ colours API; no
+     *  permission, no image access). Falls back to GX red. Cached above,
+     *  so this IPC never runs in a draw/touch path. */
+    private fun wallpaperAccent(): Int {
+        if (Build.VERSION.SDK_INT < 27) return Color.parseColor("#D81F26")
+        return try {
+            val colors = WallpaperManager.getInstance(this)
+                .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            colors?.primaryColor?.toArgb() ?: Color.parseColor("#D81F26")
+        } catch (t: Throwable) { Color.parseColor("#D81F26") }
+    }
+    private val dark: Boolean get() { refreshColours(); return cachedDark }
     private fun parseColour(hex: String, fallback: Int): Int =
         try { if (hex.isBlank()) fallback else Color.parseColor(hex) } catch (e: Exception) { fallback }
-    private val cBg get() = parseColour(state.customBg,
-        if (state.theme == "amoled") Color.BLACK else if (dark) Color.parseColor("#070A12") else Color.parseColor("#F7F8FA"))
-    private val cCard get() = if (dark) Color.parseColor("#11161F") else Color.WHITE
-    private val cCard2 get() = if (dark) Color.parseColor("#1A2230") else Color.parseColor("#EEF1F5")
-    private val cText get() = parseColour(state.customText,
-        if (dark) Color.parseColor("#F2F5F9") else Color.parseColor("#111827"))
-    private val cSub get() = if (dark) Color.parseColor("#A8B3C2") else Color.parseColor("#475569")
-    private val cStroke get() = if (dark) Color.parseColor("#232D3D") else Color.parseColor("#D9DEE7")
-    private val cRed get() = when (state.accent) {
-        "sky" -> Color.parseColor("#0284C7"); "green" -> Color.parseColor("#15803D")
-        "violet" -> Color.parseColor("#7C3AED"); "amber" -> Color.parseColor("#D97706")
-        "pink" -> Color.parseColor("#DB2777")
-        "custom" -> parseColour(state.customAccent, Color.parseColor("#D81F26"))
-        else -> Color.parseColor("#D81F26")
-    }
+    private val cBg: Int get() { refreshColours(); return cachedBg }
+    private val cCard: Int get() { refreshColours(); return cachedCard }
+    private val cCard2: Int get() { refreshColours(); return cachedCard2 }
+    private val cText: Int get() { refreshColours(); return cachedText }
+    private val cSub: Int get() { refreshColours(); return cachedSub }
+    private val cStroke: Int get() { refreshColours(); return cachedStroke }
+    private val cRed: Int get() { refreshColours(); return cachedAccent }
     private fun appLabel(key: String): String =
         state.renames[key]?.ifBlank { null } ?: byKey[key]?.label ?: key.substringBefore('/')
     private fun fontFor(bold: Boolean): Typeface {
@@ -193,7 +232,27 @@ class MainActivity : Activity() {
     // Home sits on the wallpaper: white labels + shadow read on any photo.
     private val cHomeText get() = Color.WHITE
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int {
+        if (densityCache == 0f) densityCache = resources.displayMetrics.density
+        return (v * densityCache).toInt()
+    }
+    private fun haptic(view: View, kind: Int = HapticFeedbackConstants.LONG_PRESS) {
+        if (!::state.isInitialized || !state.haptics) return
+        try { view.performHapticFeedback(kind) } catch (t: Throwable) {}
+    }
+    private fun animMs(full: Long): Long = when (state.animations) {
+        "off" -> 0L; "reduced" -> full / 2; else -> full
+    }
+    /** Press feedback: quick scale-down/up, no allocation in touch path. */
+    private fun pressFeedback(view: View) {
+        if (state.animations == "off") return
+        view.animate().cancel()
+        view.animate().scaleX(0.90f).scaleY(0.90f).setDuration(animMs(70))
+            .withEndAction {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(animMs(110))
+                    .setInterpolator(OvershootInterpolator(1.6f)).start()
+            }.start()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -298,6 +357,7 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        densityCache = 0f; colourCacheKey = ""
         // Rotation / font-size / dark-mode change: one clean re-layout,
         // icon cache and app list are kept.
         if (::state.isInitialized && ::root.isInitialized) render()
@@ -412,9 +472,9 @@ class MainActivity : Activity() {
         if (!::state.isInitialized || !::root.isInitialized) return
         // Home press: go to first page / leave drawer, otherwise do
         // nothing at all — no flicker, no rebuild.
-        val changed = screen != "home" || editMode || state.currentPage != 0
+        val changed = screen != "home" || editMode || state.currentPage != state.homePage
         screen = "home"; editMode = false
-        if (state.currentPage != 0) { state.currentPage = 0; save() }
+        if (state.currentPage != state.homePage) { state.currentPage = state.homePage; save() }
         if (changed) render()
     }
 
@@ -740,13 +800,17 @@ class MainActivity : Activity() {
         return seen.entries.map { it.key to it.value }.sortedBy { it.second.lowercase() }
     }
 
-    private fun launch(key: String) {
+    private fun launch(key: String, source: View? = null) {
         val entry = byKey[key] ?: return
         try {
             val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(ComponentName(entry.pkg, entry.cls))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            startActivity(i)
+            if (source != null && state.animations != "off" && source.width > 0) {
+                val opts = ActivityOptions.makeScaleUpAnimation(
+                    source, 0, 0, source.width, source.height)
+                startActivity(i, opts.toBundle())
+            } else startActivity(i)
             Core.recordLaunch(state, key, System.currentTimeMillis()); save()
         } catch (e: Exception) { toast("Could not open ${entry.label}") }
     }
@@ -827,6 +891,24 @@ class MainActivity : Activity() {
                         if (Build.VERSION.SDK_INT >= 30) outline.setPath(path)
                         else outline.setRoundRect(0, 0, w, h, r)
                     }
+                    "hexagon", "diamond" -> {
+                        val path = Path()
+                        if (shape == "diamond") {
+                            path.moveTo(w / 2f, 0f); path.lineTo(w.toFloat(), h / 2f)
+                            path.lineTo(w / 2f, h.toFloat()); path.lineTo(0f, h / 2f)
+                        } else {
+                            val cx = w / 2f; val cy = h / 2f; val r = w / 2f
+                            for (i in 0..5) {
+                                val a = Math.toRadians((60 * i - 30).toDouble())
+                                val x = cx + (r * kotlin.math.cos(a)).toFloat()
+                                val y = cy + (r * kotlin.math.sin(a)).toFloat()
+                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                        }
+                        path.close()
+                        if (Build.VERSION.SDK_INT >= 30) outline.setPath(path)
+                        else outline.setRoundRect(0, 0, w, h, w * 0.30f)
+                    }
                     else -> outline.setRoundRect(0, 0, w, h, w * 0.30f) // squircle-ish original curve
                 }
             }
@@ -863,12 +945,14 @@ class MainActivity : Activity() {
             try {
                 val child = root.getChildAt(root.childCount - 1)
                 if (child != null && keepScreen == screen) {
-                    if (screen == "drawer") {
-                        child.translationY = dp(36).toFloat(); child.alpha = 0.4f
-                        child.animate().translationY(0f).alpha(1f).setDuration(180).start()
-                    } else {
+                    if (screen == "drawer" || screen == "library") {
+                        child.translationY = dp(140).toFloat(); child.alpha = 0.35f
+                        child.animate().translationY(0f).alpha(1f)
+                            .setDuration(animMs(240))
+                            .setInterpolator(DecelerateInterpolator(1.6f)).start()
+                    } else if (state.animations != "off") {
                         child.alpha = 0.55f
-                        child.animate().alpha(1f).setDuration(140).start()
+                        child.animate().alpha(1f).setDuration(animMs(140)).start()
                     }
                 }
             } catch (t: Throwable) {}
@@ -947,7 +1031,14 @@ class MainActivity : Activity() {
     private fun solidPage(title: String, subtitle: String? = null): LinearLayout {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(cBg)
+            // Drawer/library can sit frosted or clear over the wallpaper;
+            // settings always solid for readability.
+            val translucent = (screen == "drawer" || screen == "library") &&
+                state.drawerBackground != "solid"
+            if (translucent) {
+                val alpha = if (state.drawerBackground == "frosted") 205 else 110
+                setBackgroundColor(Color.argb(alpha, Color.red(cBg), Color.green(cBg), Color.blue(cBg)))
+            } else setBackgroundColor(cBg)
             setPadding(dp(20), dp(36), dp(20), dp(16))
         }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1089,6 +1180,55 @@ class MainActivity : Activity() {
         val gridHost = FrameLayout(this)
         homeGridHost = gridHost
         gridHost.addView(buildHomeGrid())
+        gridHost.setOnDragListener { v, event ->
+            when (event.action) {
+                DragEvent.ACTION_DRAG_LOCATION -> {
+                    // Hold a dragged icon at the screen edge to flip page.
+                    val edgePx = dp(44)
+                    val dir = when {
+                        event.x < edgePx && state.currentPage > 0 -> -1
+                        event.x > v.width - edgePx && state.currentPage < state.pageCount - 1 -> 1
+                        else -> 0
+                    }
+                    if (dir != 0 && dragPageFlipAt == 0L) {
+                        dragPageFlipAt = System.currentTimeMillis()
+                        handler.postDelayed({
+                            if (dragPageFlipAt != 0L && screen == "home") {
+                                dragPageFlipAt = 0L
+                                haptic(v, HapticFeedbackConstants.CLOCK_TICK)
+                                changePage(dir)
+                            }
+                        }, 550)
+                    } else if (dir == 0) dragPageFlipAt = 0L
+                    true
+                }
+                DragEvent.ACTION_DROP -> {
+                    dragPageFlipAt = 0L
+                    val key = event.localState as? String
+                    if (key != null && !state.lockLayout) {
+                        dragDropped = true
+                        // Dropped on empty space: move to this page's end.
+                        val item = state.home.firstOrNull { it.kind == "app" && it.ref == key }
+                        if (item != null) {
+                            item.page = state.currentPage
+                            state.home.remove(item); state.home.add(item)
+                            save(); render(); haptic(v)
+                        } else if (Core.addToHome(state, key, state.currentPage)) {
+                            save(); render(); haptic(v)
+                        }
+                    }
+                    true
+                }
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    dragPageFlipAt = 0L
+                    // Drag ended without a drop: reveal edit mode properly.
+                    if (!dragDropped && editMode && screen == "home") render()
+                    dragDropped = false
+                    true
+                }
+                else -> true
+            }
+        }
         page.addView(gridHost, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // Tiny page dots only (swipe to change page, tap dots for page menu)
@@ -1123,6 +1263,26 @@ class MainActivity : Activity() {
             }
             // Frosted = translucent fill. A render-effect blur on the dock
             // itself blurred the icons and cost GPU every frame (v2.0 fix).
+            dockBar.setOnDragListener { v, event ->
+                when (event.action) {
+                    DragEvent.ACTION_DRAG_ENTERED -> { v.alpha = 0.75f; true }
+                    DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> { v.alpha = 1f; true }
+                    DragEvent.ACTION_DROP -> {
+                        v.alpha = 1f
+                        val key = event.localState as? String
+                        if (key != null && !state.lockLayout) {
+                            dragDropped = true
+                            val wasFull = state.dock.size >= state.dockCount && key !in state.dock
+                            Core.addToDock(state, key)
+                            state.home.removeAll { it.kind == "app" && it.ref == key }
+                            save(); render(); haptic(v)
+                            toast(if (wasFull) "Dock was full — oldest dock app made room" else "Moved to dock")
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
             for (key in dockKeys) {
                 val cell = try { appCell(key, inDock = true) } catch (t: Throwable) {
                     logCrash("dockCell", t); button(appLabel(key)) { launch(key) }
@@ -1154,8 +1314,19 @@ class MainActivity : Activity() {
     /** Home grid for the current page. No ScrollView when the page fits —
      *  a vertical scroller fought swipe-up/down gestures. Overflow pages
      *  (imported layouts) still scroll. */
+    /** Wider screens (landscape, tablet, unfolded foldable) get more
+     *  columns than the portrait setting instead of giant stretched cells. */
+    private fun effectiveColumns(base: Int): Int {
+        val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+        return when {
+            widthDp >= 840 -> maxOf(base, 6)
+            widthDp >= 600 -> maxOf(base, 5)
+            else -> base
+        }.coerceIn(3, 6)
+    }
+
     private fun buildHomeGrid(): View {
-        val grid = GridLayout(this).apply { columnCount = state.columns }
+        val grid = GridLayout(this).apply { columnCount = effectiveColumns(state.columns) }
         val items = state.home.withIndex().filter { it.value.page == state.currentPage }
         for ((index, item) in items) {
             val cell = try { homeCell(item, index) } catch (t: Throwable) {
@@ -1256,41 +1427,57 @@ class MainActivity : Activity() {
             "none" -> host.removeView(old)
             "fade" -> {
                 fresh.alpha = 0f
-                fresh.animate().alpha(1f).setDuration(160)
+                fresh.animate().alpha(1f).setDuration(animMs(160))
                     .withEndAction { host.removeView(old) }.start()
-                old?.animate()?.alpha(0f)?.setDuration(160)?.start()
+                old?.animate()?.alpha(0f)?.setDuration(animMs(160))?.start()
             }
             "scale" -> {
                 fresh.alpha = 0f; fresh.scaleX = 0.92f; fresh.scaleY = 0.92f
-                fresh.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180)
+                fresh.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(animMs(180))
                     .withEndAction { host.removeView(old) }.start()
-                old?.animate()?.alpha(0f)?.scaleX(1.04f)?.scaleY(1.04f)?.setDuration(180)?.start()
+                old?.animate()?.alpha(0f)?.scaleX(1.04f)?.scaleY(1.04f)?.setDuration(animMs(180))?.start()
             }
             else -> { // slide
                 fresh.translationX = if (delta > 0) w else -w
-                fresh.animate().translationX(0f).setDuration(200)
+                fresh.animate().translationX(0f).setDuration(animMs(220))
+                    .setInterpolator(DecelerateInterpolator(1.8f))
                     .withEndAction { host.removeView(old) }.start()
-                old?.animate()?.translationX(if (delta > 0) -w else w)?.setDuration(200)?.start()
+                old?.animate()?.translationX(if (delta > 0) -w else w)?.setDuration(animMs(220))
+                    ?.setInterpolator(DecelerateInterpolator(1.8f))?.start()
             }
         }
     }
 
     private fun pageMenu() {
-        val options = (0 until state.pageCount).map { "Go to page ${it + 1}" } +
-            listOf("Add a page", "Remove last page (its icons move to page 1)")
+        val options = mutableListOf<String>()
+        for (i in 0 until state.pageCount)
+            options.add("Go to page ${i + 1}" + if (i == state.homePage) "  (home page)" else "")
+        options.add("Make page ${state.currentPage + 1} the home page")
+        if (state.currentPage > 0) options.add("Move this page left")
+        if (state.currentPage < state.pageCount - 1) options.add("Move this page right")
+        options.add("Add a page")
+        if (state.pageCount > 1) options.add("Remove this page (icons move to home page)")
         AlertDialog.Builder(this).setTitle("Home pages").setItems(options.toTypedArray()) { _, i ->
+            val label = options[i]
             when {
-                i < state.pageCount -> { state.currentPage = i; save(); render() }
-                i == state.pageCount -> {
-                    if (state.pageCount < 5) { state.pageCount++; state.currentPage = state.pageCount - 1; save(); render() }
-                    else toast("Maximum 5 pages")
+                label.startsWith("Go to page") -> {
+                    state.currentPage = i; save(); render()
                 }
-                else -> {
-                    if (state.pageCount > 1) {
-                        val last = state.pageCount - 1
-                        for (item in state.home) if (item.page == last) item.page = 0
-                        state.pageCount--; state.currentPage = 0; save(); render()
-                    } else toast("Only one page")
+                label.startsWith("Make page") -> {
+                    state.homePage = state.currentPage; save(); render()
+                    toast("Home button now returns to page ${state.homePage + 1}")
+                }
+                label == "Move this page left" ->
+                    if (Core.movePage(state, state.currentPage, -1)) { save(); render() }
+                label == "Move this page right" ->
+                    if (Core.movePage(state, state.currentPage, 1)) { save(); render() }
+                label == "Add a page" -> {
+                    if (state.pageCount < 5) {
+                        state.pageCount++; state.currentPage = state.pageCount - 1; save(); render()
+                    } else toast("Maximum 5 pages")
+                }
+                label.startsWith("Remove this page") -> {
+                    if (Core.removePage(state, state.currentPage)) { save(); render(); toast("Page removed") }
                 }
             }
         }.show()
@@ -1301,17 +1488,31 @@ class MainActivity : Activity() {
     }
 
     private fun widgetMenu(id: Int) {
-        val options = arrayOf("Make widget taller", "Make widget shorter",
+        val options = arrayOf("Widget size: small", "Widget size: medium",
+            "Widget size: large", "Widget size: extra large",
+            "Make widget taller", "Make widget shorter",
             if (state.widgetStack) "Unstack widgets (show all)" else "Stack widgets (one at a time)",
             "Add another widget", "Remove widget")
         AlertDialog.Builder(this).setTitle("Widget options").setItems(options) { _, i ->
             val current = state.widgetHeights[id] ?: 160
+            fun setHeight(dpValue: Int) {
+                state.widgetHeights[id] = dpValue; save()
+                try {
+                    widgetViews[id]?.updateAppWidgetSize(null,
+                        0, 0, resources.displayMetrics.widthPixels, dp(dpValue))
+                } catch (t: Throwable) {}
+                render()
+            }
             when (i) {
-                0 -> { state.widgetHeights[id] = (current + 40).coerceAtMost(420); save(); render() }
-                1 -> { state.widgetHeights[id] = (current - 40).coerceAtLeast(60); save(); render() }
-                2 -> { state.widgetStack = !state.widgetStack; save(); render() }
-                3 -> showWidgetPicker()
-                4 -> removeWidget(id)
+                0 -> setHeight(90)
+                1 -> setHeight(160)
+                2 -> setHeight(240)
+                3 -> setHeight(340)
+                4 -> setHeight((current + 40).coerceAtMost(420))
+                5 -> setHeight((current - 40).coerceAtLeast(60))
+                6 -> { state.widgetStack = !state.widgetStack; save(); render() }
+                7 -> showWidgetPicker()
+                8 -> removeWidget(id)
             }
         }.show()
     }
@@ -1356,7 +1557,8 @@ class MainActivity : Activity() {
         } catch (e: Exception) { toast("Flashlight not available") }
     }
 
-    private fun enterEdit() { editMode = true; render(); toast("Edit mode: drag to rearrange, long-press for options") }
+    private fun enterEdit() { editMode = true; render(); toast("Edit mode: drag to rearrange, drop on an app for a folder, tap Done when finished") }
+    private fun enterEditQuiet() { editMode = true }
 
     private fun updateClockViews() {
         val now = Date()
@@ -1475,7 +1677,7 @@ class MainActivity : Activity() {
             "edit" -> if (state.lockLayout) toast("Layout is locked — unlock in Settings") else enterEdit()
             "wallpaper" -> pickWallpaper()
             "widgets" -> showWidgetPicker()
-            "home" -> { screen = "home"; state.currentPage = 0; save(); render() }
+            "home" -> { screen = "home"; state.currentPage = state.homePage; save(); render() }
             "lock", "shade", "quicksettings", "recents", "screenshot" -> showAccessibilitySetup(action)
         }
     }
@@ -1574,6 +1776,20 @@ class MainActivity : Activity() {
                 if (kotlin.math.abs(ev.rawX - gestureDownX) > dp(14) ||
                     kotlin.math.abs(ev.rawY - gestureDownY) > dp(14))
                     longPressRunnable?.let { handler.removeCallbacks(it) }
+                // Page follows the finger (horizontal, dominant axis).
+                val mdx = ev.rawX - gestureDownX; val mdy = ev.rawY - gestureDownY
+                if (!editMode && ev.pointerCount == 1 &&
+                    kotlin.math.abs(mdx) > dp(18) && kotlin.math.abs(mdx) > kotlin.math.abs(mdy) * 1.7f &&
+                    gestureDownX > edge && gestureDownX < resources.displayMetrics.widthPixels - edge) {
+                    pageDragActive = true
+                    val host = homeGridHost
+                    val grid = host?.getChildAt(host.childCount - 1)
+                    if (host != null && grid != null) {
+                        grid.animate().cancel()
+                        grid.translationX = Core.pageDragTranslation(mdx, state.currentPage,
+                            state.pageCount, state.infiniteScroll, host.width.toFloat())
+                    }
+                }
                 if (ev.pointerCount == 2 && twoFingerStartY >= 0 && !twoFingerFired &&
                     !scaleDetector.isInProgress) {
                     val avgY = (ev.getY(0) + ev.getY(1)) / 2f
@@ -1593,6 +1809,27 @@ class MainActivity : Activity() {
                 val vx = velocityTracker?.xVelocity ?: 0f
                 val vy = velocityTracker?.yVelocity ?: 0f
                 velocityTracker?.recycle(); velocityTracker = null
+                if (pageDragActive) {
+                    pageDragActive = false
+                    val host = homeGridHost
+                    val grid = host?.getChildAt(host.childCount - 1)
+                    val dragged = grid?.translationX ?: 0f
+                    val width = host?.width?.toFloat() ?: 1f
+                    grid?.translationX = 0f
+                    // A deliberate drag past 22% of the width turns the page
+                    // even without fling velocity; otherwise spring back.
+                    if (kotlin.math.abs(dragged) > width * 0.22f &&
+                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.4f) {
+                        changePage(if (dx < 0) 1 else -1)
+                        twoFingerStartY = -1f
+                        return
+                    }
+                    if (grid != null && dragged != 0f) {
+                        grid.translationX = dragged
+                        grid.animate().translationX(0f).setDuration(animMs(220))
+                            .setInterpolator(OvershootInterpolator(0.9f)).start()
+                    }
+                }
                 if (ev.pointerCount == 1 && !editMode) {
                     val fling = Core.classifyFling(dx, dy, vx, vy, duration,
                         gestureDownX, gestureDownY,
@@ -1629,6 +1866,11 @@ class MainActivity : Activity() {
                 twoFingerStartY = -1f
             }
             MotionEvent.ACTION_CANCEL -> {
+                pageDragActive = false
+                homeGridHost?.let { host ->
+                    host.getChildAt(host.childCount - 1)?.animate()
+                        ?.translationX(0f)?.setDuration(animMs(160))?.start()
+                }
                 longPressRunnable?.let { handler.removeCallbacks(it) }
                 velocityTracker?.recycle(); velocityTracker = null
                 twoFingerStartY = -1f
@@ -1644,17 +1886,31 @@ class MainActivity : Activity() {
             "shortcut" -> shortcutCell(item.ref)
             else -> appCell(item.ref)
         }
-        // Drag source in edit mode; drop target always in edit mode.
+        // Drop target: centre drop on an app makes a folder, drop on a
+        // folder adds to it, edge drop reorders. Payload is the app key.
         cell.setOnDragListener { v, event ->
             when (event.action) {
-                DragEvent.ACTION_DRAG_STARTED -> editMode && !state.lockLayout
-                DragEvent.ACTION_DRAG_ENTERED -> { v.alpha = 0.55f; true }
-                DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> { v.alpha = 1f; true }
+                DragEvent.ACTION_DRAG_STARTED -> !state.lockLayout
+                DragEvent.ACTION_DRAG_ENTERED -> {
+                    v.animate().scaleX(1.12f).scaleY(1.12f).setDuration(animMs(120)).start()
+                    haptic(v, HapticFeedbackConstants.CLOCK_TICK); true
+                }
+                DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(animMs(120)).start(); true
+                }
                 DragEvent.ACTION_DROP -> {
-                    v.alpha = 1f
-                    val from = (event.localState as? Int) ?: -1
-                    val to = index
-                    if (Core.moveHome(state, from, to)) { save(); render() }
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(animMs(120)).start()
+                    val key = event.localState as? String
+                    if (key != null && !state.lockLayout) {
+                        val centre = event.x > v.width * 0.28f && event.x < v.width * 0.72f &&
+                            event.y > v.height * 0.22f && event.y < v.height * 0.72f
+                        dragDropped = true
+                        when (Core.dropOnHomeItem(state, key, index, centre)) {
+                            "folder-new" -> { save(); render(); haptic(v); toast("Folder created — long-press to rename") }
+                            "folder-add" -> { save(); render(); haptic(v); toast("Added to folder") }
+                            "reorder" -> { save(); render(); haptic(v) }
+                        }
+                    }
                     true
                 }
                 else -> true
@@ -1716,6 +1972,41 @@ class MainActivity : Activity() {
         } catch (e: Exception) { emptyList() }
     }
 
+    /** Start dragging an icon with lift + haptic. Long-press drags;
+     *  the long-press menu stays one tap away via Edit / drawer. */
+    private fun startIconDrag(view: View, key: String): Boolean {
+        if (state.lockLayout) { toast("Layout is locked — unlock in Settings"); return true }
+        haptic(view)
+        view.animate().scaleX(1.12f).scaleY(1.12f).setDuration(animMs(120)).start()
+        val shadow = object : View.DragShadowBuilder(view) {
+            override fun onDrawShadow(canvas: Canvas) {
+                canvas.save()
+                canvas.scale(1.12f, 1.12f, view.width / 2f, view.height / 2f)
+                super.onDrawShadow(canvas)
+                canvas.restore()
+            }
+        }
+        val started = try { view.startDragAndDrop(null, shadow, key, 0) }
+            catch (t: Throwable) { logCrash("startDrag", t); false }
+        view.postDelayed({
+            view.animate().scaleX(1f).scaleY(1f).setDuration(animMs(120)).start()
+        }, 250)
+        return started
+    }
+
+    /** Edit-mode jiggle: gentle alternating tilt, stops when edit ends
+     *  or the cell leaves the screen. */
+    private fun jiggle(view: View, seed: Int) {
+        if (!editMode || state.animations == "off") return
+        val dir = if (seed % 2 == 0) 1f else -1f
+        view.rotation = -1.1f * dir
+        view.animate().rotation(1.1f * dir).setDuration(animMs(160))
+            .withEndAction {
+                if (editMode && view.isAttachedToWindow) jiggle(view, seed + 1)
+                else view.rotation = 0f
+            }.start()
+    }
+
     private fun appCell(key: String, inDock: Boolean = false, inDrawer: Boolean = false): View {
         val entry = byKey[key]
         val col = LinearLayout(this).apply {
@@ -1748,9 +2039,9 @@ class MainActivity : Activity() {
         if (state.showLabels && (!inDock || state.dockLabels)) {
             val onWallpaper = !inDrawer
             col.addView(text(appLabel(key),
-                if (onWallpaper) 12f else state.labelSizeSp.toFloat(),
+                if (onWallpaper) maxOf(12f, state.labelSizeSp.toFloat()) else state.labelSizeSp.toFloat(),
                 if (onWallpaper) cHomeText else cText, state.labelBold).apply {
-                gravity = Gravity.CENTER; maxLines = 1
+                gravity = Gravity.CENTER; maxLines = state.labelLines
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(dp(2), dp(3), dp(2), 0)
                 if (onWallpaper || state.labelShadow)
@@ -1762,18 +2053,18 @@ class MainActivity : Activity() {
                 // Tap in edit mode removes via badge affordance; confirm not needed (app stays installed).
                 if (inDock) state.dock.remove(key) else state.home.removeAll { it.kind == "app" && it.ref == key }
                 save(); render(); toast("Removed from ${if (inDock) "dock" else "home"} — app is still in the drawer")
-            } else launch(key)
+            } else { pressFeedback(col); launch(key, col) }
         }
         col.setOnLongClickListener {
-            if (editMode && !inDrawer && !inDock && !state.lockLayout) {
-                val idx = state.home.indexOfFirst { it.kind == "app" && it.ref == key }
-                if (idx >= 0) {
-                    col.startDragAndDrop(null, View.DragShadowBuilder(col), idx, 0)
-                    return@setOnLongClickListener true
-                }
+            // Home/dock: long-press lifts the icon to drag (folder/reorder/
+            // dock/page-edge). Drawer: long-press opens the app menu.
+            if (!inDrawer && !state.lockLayout) {
+                if (!editMode && !inDock) enterEditQuiet()
+                if (startIconDrag(col, key)) return@setOnLongClickListener true
             }
             appMenu(key, inDock); true
         }
+        if (editMode && !inDrawer) jiggle(col, key.hashCode())
         // Per-icon swipe up opens its assigned app (set in the long-press menu).
         var downY = -1f
         col.setOnTouchListener { _, ev ->
@@ -1852,14 +2143,18 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
         })
-        col.setOnClickListener { if (!editMode) openFolder(folderId) }
+        col.setOnClickListener { if (!editMode) { pressFeedback(col); openFolder(folderId) } }
         col.setOnLongClickListener {
-            if (editMode && !state.lockLayout) {
-                val idx = state.home.indexOfFirst { it.kind == "folder" && it.ref == folderId }
-                if (idx >= 0) { col.startDragAndDrop(null, View.DragShadowBuilder(col), idx, 0); return@setOnLongClickListener true }
+            if (!state.lockLayout) {
+                if (!editMode) enterEditQuiet()
+                // Dragging a folder reorders via drop targets using its
+                // first app as payload is wrong — folders drag by menu
+                // position instead: keep menu, drag apps into it.
+                folderMenu(folderId); return@setOnLongClickListener true
             }
             folderMenu(folderId); true
         }
+        if (editMode) jiggle(col, folderId.hashCode())
         return col
     }
 
@@ -1881,6 +2176,16 @@ class MainActivity : Activity() {
             .setNeutralButton("Folder options") { _, _ -> folderMenu(folderId) }
             .create()
         dialog.show()
+        // Zoom in from the folder tile feel: scale + fade the window content.
+        try {
+            val content = dialog.window?.decorView
+            if (content != null && state.animations != "off") {
+                content.scaleX = 0.82f; content.scaleY = 0.82f; content.alpha = 0.4f
+                content.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                    .setDuration(animMs(200)).setInterpolator(DecelerateInterpolator(1.6f)).start()
+            }
+        } catch (t: Throwable) {}
+        haptic(list, HapticFeedbackConstants.CLOCK_TICK)
     }
 
     private fun folderMenu(folderId: String) {
@@ -2097,7 +2402,7 @@ class MainActivity : Activity() {
             bindIcon(holder.icon, key)
             holder.label.text = if (state.showLabels) appLabel(key) else ""
             holder.label.visibility = if (state.showLabels) View.VISIBLE else View.GONE
-            holder.col.setOnClickListener { onAppClick(key) }
+            holder.col.setOnClickListener { pressFeedback(holder.col); onAppClick(key) }
             holder.col.setOnLongClickListener { appMenu(key); true }
         }
 
@@ -2143,7 +2448,7 @@ class MainActivity : Activity() {
                     parts.second.text = appLabel(key)
                     parts.third.text = byKey[key]?.pkg ?: ""
                     r.contentDescription = appLabel(key)
-                    r.setOnClickListener { onAppClick(key) }
+                    r.setOnClickListener { pressFeedback(r); onAppClick(key) }
                     r.setOnLongClickListener { appMenu(key); true }
                     r
                 }
@@ -2209,9 +2514,10 @@ class MainActivity : Activity() {
         searchRow.addView(gear)
         page.addView(searchRow); page.addView(spacer(8))
 
-        val columns = if (state.drawerColumns > 0) state.drawerColumns else state.columns
+        val columns = effectiveColumns(if (state.drawerColumns > 0) state.drawerColumns else state.columns)
         val adapter = DrawerAdapter(columns)
         val list = drawerListView(adapter)
+        var letterPositions: Map<Char, Int> = emptyMap()
 
         val tabButtons = mutableMapOf<String, TextView>()
         fun refreshTabs() {
@@ -2243,6 +2549,16 @@ class MainActivity : Activity() {
                 }
             }
             val rows = mutableListOf<DrawerRow>()
+            // Suggested: recent + frequent up top on the All tab.
+            if (query.isBlank() && drawerTab == "all") {
+                val suggested = (Core.recentApps(state, visible.map { it.key }, 8) +
+                    Core.frequentApps(state, visible.map { it.key }, 8)).distinct().take(8)
+                if (suggested.isNotEmpty()) {
+                    rows.add(DrawerRow.Header("Suggested"))
+                    rows.addAll(appRows(suggested, columns))
+                    rows.add(DrawerRow.Header("All apps"))
+                }
+            }
             when {
                 query.isBlank() && drawerTab == "categories" -> {
                     val groups = Core.groupByCategory(
@@ -2266,8 +2582,8 @@ class MainActivity : Activity() {
                         for ((label, action) in hits) rows.add(DrawerRow.Action(label, action))
                     }
                 }
-                rows.add(DrawerRow.Header("Web"))
-                rows.add(DrawerRow.Action("Search the web for \u201C$query\u201D") {
+                if (state.searchProvider == "web") rows.add(DrawerRow.Header("Web"))
+                if (state.searchProvider == "web") rows.add(DrawerRow.Action("Search the web for \u201C$query\u201D") {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW,
                             Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))
@@ -2281,6 +2597,14 @@ class MainActivity : Activity() {
                 screen = "settings"; render()
             })
             adapter.rows = rows
+            // Alphabet rail targets: first row per initial letter.
+            letterPositions = Core.alphabetPositions(rows.map { row ->
+                when (row) {
+                    is DrawerRow.Apps -> row.keys.firstOrNull()?.let { appLabel(it) }
+                    is DrawerRow.ListApp -> appLabel(row.key)
+                    else -> null
+                }
+            })
         }
 
         if (state.drawerTabs) {
@@ -2292,7 +2616,45 @@ class MainActivity : Activity() {
             refreshTabs()
             page.addView(spacer(8))
         }
-        page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        // List + A-Z scrubber rail overlay (drag a finger down the letters).
+        val listWrap = FrameLayout(this)
+        listWrap.addView(list, FrameLayout.LayoutParams(-1, -1))
+        if (state.drawerAlphabet) {
+            val rail = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                contentDescription = "Alphabet scrubber. Slide to jump to a letter."
+            }
+            val letters = ('A'..'Z').toList() + '#'
+            for (letter in letters) {
+                rail.addView(text(letter.toString(), 10f, cSub, true).apply {
+                    gravity = Gravity.CENTER; minWidth = dp(28)
+                    setPadding(dp(4), dp(1), dp(4), dp(1))
+                    contentDescription = "Jump to $letter"
+                })
+            }
+            rail.setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        val idx = ((ev.y / v.height) * letters.size).toInt()
+                            .coerceIn(0, letters.size - 1)
+                        val letter = letters[idx]
+                        // Nearest available letter at or after the touched one.
+                        val target = (idx until letters.size)
+                            .firstNotNullOfOrNull { letterPositions[letters[it]] }
+                            ?: letterPositions.values.maxOrNull()
+                        if (target != null) {
+                            list.setSelection(target)
+                            haptic(v, HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
+            listWrap.addView(rail, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, -1, Gravity.END or Gravity.CENTER_VERTICAL))
+        }
+        page.addView(listWrap, LinearLayout.LayoutParams(-1, 0, 1f))
         fill(drawerQuery)
         // Debounced search: typing never rebuilds the whole drawer per key.
         var pendingSearch: Runnable? = null
@@ -2302,7 +2664,7 @@ class MainActivity : Activity() {
                 pendingSearch?.let { handler.removeCallbacks(it) }
                 val r = Runnable { fill(drawerQuery) }
                 pendingSearch = r
-                handler.postDelayed(r, 140)
+                handler.postDelayed(r, 60)
             }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -2341,7 +2703,7 @@ class MainActivity : Activity() {
 
     private fun renderLibrary() {
         val page = solidPage("App library", "Your apps, grouped automatically")
-        val columns = if (state.drawerColumns > 0) state.drawerColumns else state.columns
+        val columns = effectiveColumns(if (state.drawerColumns > 0) state.drawerColumns else state.columns)
         val adapter = DrawerAdapter(columns)
         val visible = apps.filter { it.key !in state.hidden }
         val groups = Core.groupByCategory(visible.map { Triple(it.key, it.label, it.category) })
@@ -2459,12 +2821,80 @@ class MainActivity : Activity() {
     private fun renderSettings() {
         val page = solidPage("Aura GX6 settings", "Customise everything · free · v$VERSION")
         val col = scrollColumn(page)
+        val sectionViews = mutableMapOf<String, View>()
         fun section(title: String): LinearLayout {
             val c = card()
             c.addView(text(title, 13f, cSub, true))
             col.addView(c); col.addView(spacer(10))
+            sectionViews[title] = c
             return c
         }
+
+        // ---- Settings search + presets (v3.0) ----
+        val searchCard = card()
+        searchCard.addView(text("FIND A SETTING", 13f, cSub, true))
+        val settingsQuery = EditText(this).apply {
+            hint = "Search settings… (try: icon, gesture, backup, dock)"
+            textSize = 16f; setTextColor(cText); setHintTextColor(cSub)
+            background = roundedBg(cCard2, 14, cStroke)
+            setPadding(dp(16), dp(12), dp(16), dp(12)); minHeight = dp(52)
+            contentDescription = "Search Aura GX6 settings"
+            isSingleLine = true
+        }
+        searchCard.addView(settingsQuery)
+        val hitsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        searchCard.addView(hitsBox)
+        col.addView(searchCard); col.addView(spacer(10))
+        // name -> section title it lives in
+        val settingsIndex = listOf(
+            "Columns rows pages grid" to "DESKTOP", "Infinite scroll" to "DESKTOP",
+            "Scroll effect animation" to "DESKTOP", "Lock layout" to "DESKTOP",
+            "Search bar" to "DESKTOP", "Labels label size bold shadow" to "DESKTOP",
+            "Clock" to "DESKTOP", "Home page" to "DESKTOP", "Presets look" to "DESKTOP",
+            "Dock apps style labels size" to "DOCK",
+            "Drawer style columns tabs sort" to "APP DRAWER",
+            "Alphabet scrubber letters" to "APP DRAWER", "Hidden apps hide" to "APP DRAWER",
+            "Folder style columns size" to "FOLDERS",
+            "Theme dark amoled light" to "LOOK & FEEL", "Accent colour dynamic wallpaper" to "LOOK & FEEL",
+            "Icon shape size pack" to "LOOK & FEEL", "Font" to "LOOK & FEEL",
+            "Wallpaper dim blur" to "LOOK & FEEL", "Haptics vibration" to "LOOK & FEEL",
+            "Animations motion" to "LOOK & FEEL",
+            "Gestures swipe double tap pinch" to "GESTURES",
+            "Default home" to "HOME & WIDGETS", "Widgets stack resize" to "HOME & WIDGETS",
+            "Cards battery weather calendar toggles" to "CARDS",
+            "Backup restore export import" to "BACKUP & RESTORE",
+            "Copy old launcher layout" to "COPY OLD LAUNCHER LAYOUT",
+            "Updates version what's new" to "UPDATES",
+            "Crash log safe mode reset" to "CRASH LOG & SAFE MODE",
+            "About licences tips" to "ABOUT"
+        )
+        fun showSettingHits(query: String) {
+            hitsBox.removeAllViews()
+            if (query.isBlank()) return
+            val names = settingsIndex.map { it.first }
+            val matched = Core.settingsMatches(query, names).take(8)
+            if (matched.isEmpty()) {
+                hitsBox.addView(text("No setting matches — try icon, dock, gesture, backup.", 14f, cSub)
+                    .apply { setPadding(0, dp(10), 0, 0) })
+                return
+            }
+            for (name in matched) {
+                val targetTitle = settingsIndex.first { it.first == name }.second
+                val b = button("$name  →  ${targetTitle.lowercase()}") {
+                    val target = sectionViews[targetTitle]
+                    val scroll = currentScroll
+                    if (target != null && scroll != null)
+                        scroll.post { scroll.smoothScrollTo(0, (target.top - dp(70)).coerceAtLeast(0)) }
+                }
+                b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                hitsBox.addView(spacer(6)); hitsBox.addView(b)
+            }
+        }
+        settingsQuery.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable?) { showSettingHits(e?.toString() ?: "") }
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
+        })
 
         // ---- Desktop ----
         val desktop = section("DESKTOP")
@@ -2492,6 +2922,21 @@ class MainActivity : Activity() {
             toggle(state.labelBold, "Bold labels") { state.labelBold = it; render() }))
         desktop.addView(settingRow("Label shadow", "Helps on busy wallpapers",
             toggle(state.labelShadow, "Label shadow") { state.labelShadow = it; render() }))
+        desktop.addView(text("One-tap presets (layout/apps never change):", 14f, cSub))
+        desktop.addView(row(
+            button("Clean", primary = state.preset == "clean") {
+                Core.applyPreset(state, "clean"); save(); render(); toast("Clean preset applied") },
+            button("Pro", primary = state.preset == "pro") {
+                Core.applyPreset(state, "pro"); save(); render(); toast("Pro preset applied") },
+            button("Compact", primary = state.preset == "compact") {
+                Core.applyPreset(state, "compact"); save(); render(); toast("Compact preset applied") },
+            button("Large", primary = state.preset == "large") {
+                Core.applyPreset(state, "large"); save(); render(); toast("Large preset applied") }
+        ))
+        desktop.addView(settingRow("Home page", "Page the Home button returns to",
+            stepButton(state.homePage + 1, 1, state.pageCount) { state.homePage = it - 1 }))
+        desktop.addView(settingRow("Label lines", "1 or 2 lines under icons",
+            stepButton(state.labelLines, 1, 2) { state.labelLines = it }))
         desktop.addView(settingRow("Clock", "Slim clock and date on home",
             toggle(state.showServiceCards, "Show clock") { state.showServiceCards = it; render() }))
 
@@ -2523,6 +2968,13 @@ class MainActivity : Activity() {
                 state.drawerSort = it }))
         drawer.addView(settingRow("Search settings & actions", "Wi-Fi, wallpaper, widgets… in search",
             toggle(state.searchSettings, "Search settings") { state.searchSettings = it }))
+        drawer.addView(settingRow("Alphabet scrubber", "A–Z rail: slide to jump to a letter",
+            toggle(state.drawerAlphabet, "Alphabet scrubber") { state.drawerAlphabet = it; render() }))
+        drawer.addView(settingRow("Drawer background", "Solid, frosted or clear over wallpaper",
+            cycleButton(state.drawerBackground, listOf("solid", "frosted", "clear")) {
+                state.drawerBackground = it }))
+        drawer.addView(settingRow("Web search row", "Offer web search in drawer search",
+            cycleButton(state.searchProvider, listOf("web", "none")) { state.searchProvider = it }))
         drawer.addView(button("Hidden apps (${state.hidden.size})") { showHiddenApps() })
         drawer.addView(spacer(6))
         drawer.addView(text("Hide/rename any app: long-press it. Search covers apps, " +
@@ -2583,6 +3035,15 @@ class MainActivity : Activity() {
         look.addView(settingRow("Wallpaper blur", "Android 12+ only; heavier, off by default",
             toggle(state.wallpaperBlur, "Wallpaper blur") { state.wallpaperBlur = it; render() }))
         look.addView(button("Change wallpaper") { pickWallpaper() })
+        look.addView(spacer(8))
+        look.addView(settingRow("Haptics", "Small vibrations on drag, drop and folder open",
+            toggle(state.haptics, "Haptics") { state.haptics = it }))
+        look.addView(settingRow("Animations", "Full, reduced or off (battery/accessibility)",
+            cycleButton(state.animations, listOf("full", "reduced", "off")) { state.animations = it }))
+        look.addView(text("Accent → Dynamic takes its colour from your wallpaper. " +
+            "Icon shapes include hexagon and diamond. Long-press any icon to drag it: " +
+            "drop on an app to make a folder, on the dock to move it there, " +
+            "or hold it at the screen edge to change page.", 13f, cSub))
 
         // ---- Gestures ----
         val gestures = section("GESTURES")
@@ -2758,8 +3219,11 @@ class MainActivity : Activity() {
                 "• Swipe up for all apps, swipe down to search, sideways for pages\n" +
                 "• Hold empty home space → ⚙ Aura GX6 settings (customise everything)\n" +
                 "• Swipe past the last page for app library\n" +
-                "• Long-press any app: home/dock, folders, hide, rename, custom icon,\n" +
-                "  swipe-up app, shortcuts, app info\n" +
+                "• Long-press an icon to drag it: drop on an app = folder, on the\n" +
+                "  dock = move to dock, hold at screen edge = change page\n" +
+                "• Long-press in the drawer: home/dock, folders, hide, rename,\n" +
+                "  custom icon, swipe-up app, shortcuts, app info\n" +
+                "• Drawer A–Z rail: slide down the letters to jump\n" +
                 "• Large folders show apps inside; pinch and two-finger gestures too\n" +
                 "• Copy old launcher layout, themes, icon packs and full backup in Settings\n\n" +
                 "Set Aura GX6 as your default home in Settings so the Home button brings you here."

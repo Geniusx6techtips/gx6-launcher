@@ -172,7 +172,7 @@ fun main() {
         old.columns == 4 && old.labelSizeSp == 12 && old.dockStyle == "floating" && !old.dockLabels)
     check("v1.1 migration keeps layout", old.home.size == 1 && old.dock == mutableListOf("b/.B"))
     val migBack = Core.fromJson(Core.toJson(old))
-    check("v1.1 designVersion round-trip", migBack != null && migBack.designVersion == 3 && migBack.wallpaperDim == 0)
+    check("v1.1 designVersion round-trip", migBack != null && migBack.designVersion == 4 && migBack.wallpaperDim == 0)
 
     // v2.0 stability: byte LRU icon cache
     val cache = Core.ByteLruCache<Int>(100) { it.toLong() }
@@ -227,15 +227,91 @@ fun main() {
     val v11 = LauncherState(designVersion = 2, dockBlur = true, badgeStyle = "count",
         searchContacts = true, scrollEffect = "fade")
     Core.addToHome(v11, "a/.A")
-    check("v2 migration runs", Core.migrateDesign(v11) && v11.designVersion == 3)
+    check("v2 migration runs", Core.migrateDesign(v11) && v11.designVersion == 4)
     check("v2 migration stability defaults", !v11.dockBlur && v11.badgeStyle == "off" && !v11.searchContacts)
     check("v2 migration keeps layout+effect", v11.home.size == 1 && v11.scrollEffect == "fade")
     check("v2 migration once", !Core.migrateDesign(v11))
     val v2back = Core.fromJson(Core.toJson(v11))
-    check("v2 scrollEffect round-trip", v2back != null && v2back.scrollEffect == "fade" && v2back.designVersion == 3)
+    check("v2 scrollEffect round-trip", v2back != null && v2back.scrollEffect == "fade" && v2back.designVersion == 4)
     val badEffect = LauncherState(scrollEffect = "spin")
     Core.clampState(badEffect)
     check("scrollEffect clamped", badEffect.scrollEffect == "slide" && badEffect.badgeStyle == "off")
+
+    // v3.0 presets: presentation only, layout untouched
+    val pre = LauncherState(); Core.addToHome(pre, "a/.A"); pre.dock.add("b/.B")
+    check("preset pro", Core.applyPreset(pre, "pro") && pre.columns == 5 && pre.preset == "pro")
+    check("preset keeps layout", pre.home.size == 1 && pre.dock == mutableListOf("b/.B"))
+    check("preset large readable", Core.applyPreset(pre, "large") && pre.columns == 3 && pre.iconSizeDp == 70)
+    check("preset compact no labels", Core.applyPreset(pre, "compact") && !pre.showLabels)
+    check("preset clean restores", Core.applyPreset(pre, "clean") && pre.columns == 4 && pre.showLabels)
+    check("preset invalid rejected", !Core.applyPreset(pre, "neon"))
+
+    // v3.0 drop-on-icon folder / reorder / folder-add
+    val dr = LauncherState(); listOf("a/.A", "b/.B", "c/.C").forEach { Core.addToHome(dr, it) }
+    check("drop centre makes folder", Core.dropOnHomeItem(dr, "b/.B", 0, centreDrop = true) == "folder-new" &&
+        dr.folders.size == 1 && dr.folders[0].apps.toSet() == setOf("a/.A", "b/.B") && dr.home.size == 2)
+    check("drop on folder adds", Core.dropOnHomeItem(dr, "c/.C", 0, centreDrop = false) == "folder-add" &&
+        dr.folders[0].apps.size == 3 && dr.home.size == 1)
+    val dr2 = LauncherState(); listOf("a/.A", "b/.B", "c/.C").forEach { Core.addToHome(dr2, it) }
+    check("drop edge reorders", Core.dropOnHomeItem(dr2, "a/.A", 2, centreDrop = false) == "reorder" &&
+        dr2.home.map { it.ref } == listOf("b/.B", "c/.C", "a/.A"))
+    check("drop self no-op", Core.dropOnHomeItem(dr2, "a/.A", 2, centreDrop = true) == "none")
+
+    // v3.0 page management
+    val pg = LauncherState(pageCount = 3, homePage = 1)
+    Core.addToHome(pg, "a/.A", page = 0); Core.addToHome(pg, "b/.B", page = 1); Core.addToHome(pg, "c/.C", page = 2)
+    check("move app to page", Core.moveAppToPage(pg, "a/.A", 2) &&
+        pg.home.first { it.ref == "a/.A" }.page == 2)
+    check("move page swaps + home follows", Core.movePage(pg, 1, 1) && pg.homePage == 2 &&
+        pg.home.first { it.ref == "b/.B" }.page == 2)
+    check("remove page keeps icons", Core.removePage(pg, 0) && pg.pageCount == 2 && pg.home.size == 3)
+    check("remove last page refused", !Core.removePage(LauncherState(pageCount = 1), 0))
+
+    // v3.0 alphabet rail + page drag resistance + settings search
+    val alpha = Core.alphabetPositions(listOf("Apple", "Avocado", "Banana", null, "9Gag", "Zoo"))
+    check("alphabet positions", alpha['A'] == 0 && alpha['B'] == 2 && alpha['#'] == 4 && alpha['Z'] == 5)
+    check("page drag 1:1 mid", Core.pageDragTranslation(200f, 1, 3, false, 1000f) == 200f)
+    check("page drag resisted at start", Core.pageDragTranslation(200f, 0, 3, false, 1000f) == 64f)
+    check("page drag infinite no resistance", Core.pageDragTranslation(200f, 0, 3, true, 1000f) == 200f)
+    check("settings search multi-word", Core.settingsMatches("icon size",
+        listOf("Icon shape size pack", "Dock apps", "Icon pack")).size == 1)
+    check("settings search empty = all", Core.settingsMatches("", listOf("A", "B")).size == 2)
+
+    // v3.0 search ranking: initials + subsequence, huge list stays correct
+    val sl = mapOf("a/.A" to "Google Maps", "b/.B" to "Gmail", "c/.C" to "Gallery")
+    check("search initials", Core.searchApps(mapOf("a/.A" to "Google Maps", "c/.C" to "Gallery"), "gm") == listOf("a/.A"))
+    check("search subsequence", "b/.B" in Core.searchApps(sl, "gml"))
+    val huge = (1..5000).associate { "p$it/.A" to "App $it" } + ("z/.Z" to "Zebra")
+    check("search huge list", Core.searchApps(huge, "zebra") == listOf("z/.Z") &&
+        Core.searchApps(huge, "app 4999").first() == "p4999/.A")
+
+    // v3.0 state round-trip + migration keeps everything
+    val v3 = LauncherState(homePage = 1, preset = "pro", haptics = false,
+        animations = "reduced", drawerAlphabet = false, drawerBackground = "frosted",
+        labelLines = 2, searchProvider = "none", pageCount = 3, designVersion = 3)
+    Core.addToHome(v3, "a/.A")
+    check("v3 migration runs once", Core.migrateDesign(v3) && v3.designVersion == 4 && !Core.migrateDesign(v3))
+    val v3back = Core.fromJson(Core.toJson(v3))
+    check("v3 round-trip", v3back != null && v3back.homePage == 1 && v3back.preset == "pro" &&
+        !v3back.haptics && v3back.animations == "reduced" && !v3back.drawerAlphabet &&
+        v3back.drawerBackground == "frosted" && v3back.labelLines == 2 &&
+        v3back.searchProvider == "none" && v3back.home.size == 1)
+    val v3bad = LauncherState(preset = "neon", animations = "spin", drawerBackground = "glass",
+        labelLines = 9, searchProvider = "bing", homePage = 99, pageCount = 2)
+    Core.clampState(v3bad)
+    check("v3 fields clamped", v3bad.preset == "custom" && v3bad.animations == "full" &&
+        v3bad.drawerBackground == "solid" && v3bad.labelLines == 2 &&
+        v3bad.searchProvider == "web" && v3bad.homePage == 1)
+    // Stress: rapid package churn signature + corrupt mega-state clamp
+    var sig = 0; repeat(200) { sig = Core.appSignature(listOf("a/.A", "p$it/.A"), listOf("A", "P$it")) }
+    check("stress signature churn", sig != 0)
+    val mega = LauncherState()
+    repeat(500) { mega.home.add(HomeItem.app("p$it/.A", it % 9)) }
+    repeat(100) { mega.folders.add(Folder("f$it", "", (1..80).map { i -> "x$i/.A" }.toMutableList())) }
+    Core.clampState(mega)
+    check("stress mega-state clamped", mega.home.size <= 200 && mega.folders.size <= 60 &&
+        mega.folders.all { it.apps.size <= Core.MAX_FOLDER_APPS })
+
 
     println("RESULT passed=$passed failed=$failed")
     if (failed > 0) kotlin.system.exitProcess(1)

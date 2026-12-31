@@ -11,8 +11,8 @@ android {
         applicationId = "com.geniusx6.gx6launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.0.0"
+        versionCode = 6
+        versionName = "3.0.0"
     }
     // Two distribution flavours, same app:
     //  - github: in-app updater (checks GitHub Releases, downloads APK)

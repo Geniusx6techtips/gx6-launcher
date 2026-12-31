@@ -109,16 +109,26 @@ data class LauncherState(
     var lastAutoBackup: Long = 0,
     var wizardDone: Boolean = false,
     var scrollEffect: String = "slide", // slide|fade|scale|none (page change)
-    var designVersion: Int = 3 // 3 = v2.0 stability rebuild
+    // --- v3.0 best-in-class pass ---
+    var homePage: Int = 0,               // page the Home button returns to
+    var preset: String = "clean",        // clean|pro|compact|large|custom
+    var haptics: Boolean = true,
+    var animations: String = "full",     // full|reduced|off
+    var drawerAlphabet: Boolean = true,  // A-Z scrubber rail in drawer
+    var drawerBackground: String = "solid", // solid|frosted|clear
+    var labelLines: Int = 1,             // 1|2
+    var searchProvider: String = "web",  // web|none (web search row in drawer)
+    var designVersion: Int = 4 // 4 = v3.0 best-in-class pass
 ) {
     fun folder(id: String): Folder? = folders.firstOrNull { it.id == id }
     fun capacity(): Int = columns * rows
 }
 
 object Core {
-    val SHAPES = listOf("squircle", "circle", "rounded", "square", "teardrop")
+    val SHAPES = listOf("squircle", "circle", "rounded", "square", "teardrop", "hexagon", "diamond")
     val THEMES = listOf("system", "light", "dark", "amoled")
-    val ACCENTS = listOf("red", "sky", "green", "violet", "amber", "pink", "custom")
+    val ACCENTS = listOf("red", "sky", "green", "violet", "amber", "pink", "dynamic", "custom")
+    val PRESETS = listOf("clean", "pro", "compact", "large", "custom")
     val FONTS = listOf("sans", "serif", "mono", "condensed")
     val SCROLL_EFFECTS = listOf("slide", "fade", "scale", "none")
     val ACTIONS = listOf("none", "drawer", "search", "library", "settings", "edit", "lock",
@@ -134,6 +144,12 @@ object Core {
         if (s.theme !in THEMES) s.theme = "system"
         s.pageCount = s.pageCount.coerceIn(1, 5)
         s.currentPage = s.currentPage.coerceIn(0, s.pageCount - 1)
+        s.homePage = s.homePage.coerceIn(0, s.pageCount - 1)
+        if (s.preset !in PRESETS) s.preset = "custom"
+        if (s.animations !in listOf("full", "reduced", "off")) s.animations = "full"
+        if (s.drawerBackground !in listOf("solid", "frosted", "clear")) s.drawerBackground = "solid"
+        s.labelLines = s.labelLines.coerceIn(1, 2)
+        if (s.searchProvider !in listOf("web", "none")) s.searchProvider = "web"
         s.dockPage = s.dockPage.coerceIn(0, 1)
         s.dockExtra = s.dockExtra.distinct().take(s.dockCount).toMutableList()
         if (s.accent !in ACCENTS) s.accent = "red"
@@ -265,15 +281,36 @@ object Core {
         s.folders.remove(f)
     }
 
-    /** Case-insensitive search: prefix matches first, then substring, alphabetical. */
+    /** Case-insensitive search, best first: exact, prefix, word-prefix,
+     *  substring, initials, subsequence, package. One pass + sort — no
+     *  quadratic contains checks, safe on huge app lists per keystroke. */
     fun searchApps(labels: Map<String, String>, query: String): List<String> {
         val q = query.trim().lowercase()
-        val all = labels.keys.sortedBy { labels[it]?.lowercase() ?: it }
-        if (q.isEmpty()) return all
-        val prefix = all.filter { (labels[it] ?: it).lowercase().startsWith(q) }
-        val contains = all.filter { it !in prefix && (labels[it] ?: it).lowercase().contains(q) }
-        val pkg = all.filter { it !in prefix && it !in contains && it.lowercase().contains(q) }
-        return prefix + contains + pkg
+        if (q.isEmpty()) return labels.keys.sortedBy { (labels[it] ?: it).lowercase() }
+        fun isSubsequence(needle: String, hay: String): Boolean {
+            var i = 0
+            for (c in hay) if (i < needle.length && c == needle[i]) i++
+            return i == needle.length
+        }
+        val scored = ArrayList<Pair<Int, String>>(labels.size)
+        for ((key, raw) in labels) {
+            val label = raw.lowercase()
+            val initials = label.split(' ', '-', '_').mapNotNull { it.firstOrNull() }
+                .joinToString("")
+            val score = when {
+                label == q -> 0
+                label.startsWith(q) -> 1
+                label.split(' ', '-', '_').any { it.startsWith(q) } -> 2
+                label.contains(q) -> 3
+                initials.startsWith(q) -> 4
+                isSubsequence(q, label) -> 5
+                key.lowercase().contains(q) -> 6
+                else -> -1
+            }
+            if (score >= 0) scored.add(score to key)
+        }
+        return scored.sortedWith(compareBy({ it.first },
+            { (labels[it.second] ?: it.second).lowercase() })).map { it.second }
     }
 
     // Android ApplicationInfo.category values (kept as ints so this stays pure).
@@ -352,6 +389,10 @@ object Core {
         n("widgetStackIndex", s.widgetStackIndex); n("autoBackup", s.autoBackup)
         str("backupSchedule", s.backupSchedule); n("lastAutoBackup", s.lastAutoBackup)
         str("scrollEffect", s.scrollEffect)
+        n("homePage", s.homePage); str("preset", s.preset); n("haptics", s.haptics)
+        str("animations", s.animations); n("drawerAlphabet", s.drawerAlphabet)
+        str("drawerBackground", s.drawerBackground); n("labelLines", s.labelLines)
+        str("searchProvider", s.searchProvider)
         sb.append(",\"home\":[").append(s.home.joinToString(",") {
             "{\"k\":${q(it.kind)},\"r\":${q(it.ref)},\"p\":${it.page}}" }).append("]")
         sb.append(",\"dock\":[").append(s.dock.joinToString(",") { q(it) }).append("]")
@@ -420,6 +461,11 @@ object Core {
         s.widgetStackIndex = int("widgetStackIndex", 0); s.autoBackup = bool("autoBackup", true)
         s.backupSchedule = str("backupSchedule", "on-change"); s.lastAutoBackup = long("lastAutoBackup", 0)
         s.scrollEffect = str("scrollEffect", "slide")
+        s.homePage = int("homePage", 0); s.preset = str("preset", "custom")
+        s.haptics = bool("haptics", true); s.animations = str("animations", "full")
+        s.drawerAlphabet = bool("drawerAlphabet", true)
+        s.drawerBackground = str("drawerBackground", "solid")
+        s.labelLines = int("labelLines", 1); s.searchProvider = str("searchProvider", "web")
         (root["home"] as? List<*>)?.forEach { item ->
             val m = item as? Map<*, *> ?: return@forEach
             val k = m["k"] as? String ?: return@forEach
@@ -599,8 +645,7 @@ object Core {
      *  professional defaults (clear wallpaper, normal icons/labels, slim
      *  dock/search) while keeping their apps, folders, pages and themes. */
     fun migrateDesign(s: LauncherState): Boolean {
-        if (s.designVersion >= 3) {
-            // v2.0 stability defaults even for already-migrated installs.
+        if (s.designVersion >= 4) {
             var changed = false
             if (s.dockBlur) { s.dockBlur = false; changed = true }
             if (s.badgeStyle != "off") { s.badgeStyle = "off"; changed = true }
@@ -609,7 +654,9 @@ object Core {
             return changed
         }
         if (s.designVersion >= 2) {
-            s.designVersion = 3; s.dockBlur = false; s.badgeStyle = "off"
+            // v3.0: keep the user's layout/settings exactly; only the new
+            // feel defaults arrive (alphabet rail, haptics, full animation).
+            s.designVersion = 4; s.dockBlur = false; s.badgeStyle = "off"
             s.searchContacts = false; clampState(s); return true
         }
         s.wallpaperDim = 0
@@ -622,7 +669,7 @@ object Core {
         s.dockStyle = "floating"; s.dockLabels = false; s.dockBlur = false
         if (s.searchBarStyle == "bar") s.searchBarStyle = "pill"
         s.showBatteryCard = false
-        s.designVersion = 3
+        s.designVersion = 4
         clampState(s)
         return true
     }
@@ -730,6 +777,136 @@ object Core {
             candidate == seq && candidate > written
         @Synchronized fun markWritten(candidate: Long) { if (candidate > written) written = candidate }
         @Synchronized fun pending(): Boolean = seq > written
+    }
+
+    // ---- v3.0 best-in-class: pure, JVM-testable logic ----
+
+    /** One-tap look presets. Layout (apps/folders/pages/dock) untouched —
+     *  only presentation numbers change, so a preset can never lose icons. */
+    fun applyPreset(s: LauncherState, preset: String): Boolean {
+        when (preset) {
+            "clean" -> { s.columns = 4; s.rows = 5; s.iconSizeDp = 58; s.labelSizeSp = 12
+                s.showLabels = true; s.gridPaddingDp = 16; s.dockStyle = "floating"
+                s.searchBarStyle = "pill"; s.drawerStyle = "grid"; s.drawerColumns = 0
+                s.iconShape = "squircle"; s.scrollEffect = "slide" }
+            "pro" -> { s.columns = 5; s.rows = 6; s.iconSizeDp = 52; s.labelSizeSp = 11
+                s.showLabels = true; s.gridPaddingDp = 10; s.dockStyle = "floating"
+                s.searchBarStyle = "minimal"; s.drawerStyle = "grid"; s.drawerColumns = 5
+                s.iconShape = "rounded"; s.scrollEffect = "fade"; s.drawerTabs = true }
+            "compact" -> { s.columns = 5; s.rows = 7; s.iconSizeDp = 46; s.labelSizeSp = 10
+                s.showLabels = false; s.gridPaddingDp = 8; s.dockStyle = "minimal"
+                s.searchBarStyle = "hidden"; s.drawerStyle = "list"; s.drawerColumns = 0
+                s.iconShape = "circle"; s.scrollEffect = "scale" }
+            "large" -> { s.columns = 3; s.rows = 4; s.iconSizeDp = 70; s.labelSizeSp = 15
+                s.showLabels = true; s.gridPaddingDp = 20; s.dockStyle = "bar"
+                s.searchBarStyle = "bar"; s.drawerStyle = "grid"; s.drawerColumns = 3
+                s.iconShape = "squircle"; s.scrollEffect = "slide"; s.labelBold = true }
+            else -> return false
+        }
+        s.preset = preset
+        clampState(s)
+        return true
+    }
+
+    /** Drop [draggedKey] onto the home item at [targetIndex].
+     *  Centre drop on an app creates/merges a folder; edge drop reorders;
+     *  drop on a folder adds to it. Returns a short result id. */
+    fun dropOnHomeItem(s: LauncherState, draggedKey: String, targetIndex: Int,
+                       centreDrop: Boolean): String {
+        if (targetIndex !in s.home.indices) return "none"
+        val target = s.home[targetIndex]
+        if (target.kind == "app" && target.ref == draggedKey) return "none"
+        if (target.kind == "folder") {
+            return if (addToFolder(s, target.ref, draggedKey)) "folder-add" else "none"
+        }
+        if (centreDrop && target.kind == "app") {
+            val folder = createFolder(s, "Folder", target.ref, large = false)
+            // createFolder put the folder on the target's page slot; keep page.
+            s.home.firstOrNull { it.kind == "folder" && it.ref == folder.id }?.page = target.page
+            return if (addToFolder(s, folder.id, draggedKey)) "folder-new" else "none"
+        }
+        val from = s.home.indexOfFirst { it.kind == "app" && it.ref == draggedKey }
+        if (from < 0) return "none"
+        val item = s.home.removeAt(from)
+        item.page = target.page
+        val insertAt = s.home.indexOf(target).coerceAtLeast(0)
+        s.home.add(if (from < targetIndex) insertAt + 1 else insertAt, item)
+        return "reorder"
+    }
+
+    /** Move an app icon to another page (drag to screen edge / page menu). */
+    fun moveAppToPage(s: LauncherState, key: String, page: Int): Boolean {
+        val item = s.home.firstOrNull { it.kind == "app" && it.ref == key } ?: return false
+        val dest = page.coerceIn(0, s.pageCount - 1)
+        if (item.page == dest) return false
+        if (pageItems(s, dest).size >= s.capacity()) return false
+        item.page = dest
+        return true
+    }
+
+    /** Remove a page: its icons move to the home page, later pages shift. */
+    fun removePage(s: LauncherState, page: Int): Boolean {
+        if (s.pageCount <= 1 || page !in 0 until s.pageCount) return false
+        val dest = if (s.homePage == page) 0 else s.homePage
+        for (item in s.home) {
+            if (item.page == page) item.page = dest
+            else if (item.page > page) item.page--
+        }
+        if (s.homePage > page) s.homePage--
+        if (s.homePage == page) s.homePage = 0
+        s.pageCount--
+        s.currentPage = s.currentPage.coerceIn(0, s.pageCount - 1)
+        clampState(s)
+        return true
+    }
+
+    /** Swap a page with its neighbour (page reorder). */
+    fun movePage(s: LauncherState, page: Int, delta: Int): Boolean {
+        val other = page + delta
+        if (page !in 0 until s.pageCount || other !in 0 until s.pageCount) return false
+        for (item in s.home) item.page = when (item.page) {
+            page -> other; other -> page; else -> item.page
+        }
+        if (s.homePage == page) s.homePage = other
+        else if (s.homePage == other) s.homePage = page
+        if (s.currentPage == page) s.currentPage = other
+        else if (s.currentPage == other) s.currentPage = page
+        return true
+    }
+
+    /** Alphabet rail: first row index for each initial letter.
+     *  [rowFirstLabels] = label of the first app in each drawer row
+     *  (null for header/action rows). Non-letters bucket under '#'. */
+    fun alphabetPositions(rowFirstLabels: List<String?>): Map<Char, Int> {
+        val out = mutableMapOf<Char, Int>()
+        rowFirstLabels.forEachIndexed { i, label ->
+            val c = label?.trim()?.firstOrNull()?.uppercaseChar() ?: return@forEachIndexed
+            val bucket = if (c in 'A'..'Z') c else '#'
+            if (bucket !in out) out[bucket] = i
+        }
+        return out
+    }
+
+    /** Finger-tracked page drag: resistance at the ends, 1:1 in between.
+     *  Returns the translation to apply to the current page grid. */
+    fun pageDragTranslation(dxPx: Float, page: Int, pageCount: Int,
+                            infinite: Boolean, widthPx: Float): Float {
+        if (widthPx <= 0) return 0f
+        val atStart = page == 0 && dxPx > 0
+        val atEnd = page == pageCount - 1 && dxPx < 0
+        val resisted = if (!infinite && (atStart || atEnd)) dxPx * 0.32f else dxPx
+        return resisted.coerceIn(-widthPx, widthPx)
+    }
+
+    /** Settings search: keyword match over section/setting names. */
+    fun settingsMatches(query: String, names: List<String>): List<String> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return names
+        val words = q.split(' ').filter { it.isNotBlank() }
+        return names.filter { name ->
+            val n = name.lowercase()
+            words.all { w -> n.contains(w) }
+        }
     }
 
     private fun q(v: String): String {

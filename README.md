@@ -12,10 +12,10 @@ Created by **GeniusX6 (Adhip Pandey)**.
 
 _Display name: **Aura GX6**. The staged repo (`gx6-launcher`), package
 (`com.geniusx6.gx6launcher`), signer and release asset
-(`GX6-Launcher-v2.0.0.apk`) keep their original naming for simplicity and
+(`GX6-Launcher-v3.0.0.apk`) keep their original naming for simplicity and
 update continuity — there is no `aura-gx6` repo._
 
-## Features (v2.0)
+## Features (v3.0)
 
 - **Copy your old launcher layout** — first-run setup wizard copies your
   current home as close as Android allows: permitted favorites providers
@@ -25,23 +25,33 @@ update continuity — there is no `aura-gx6` repo._
   a smart starter layout. Honest limit: Android's sandbox blocks reading
   another launcher's private layout directly, and live widgets/wallpaper
   cannot move between launchers.
-- **Multi-page home** (1–5 pages, optional infinite scroll) + **two dock
-  pages**, configurable grid (3–6 × 4–8), grid padding, wallpaper dim
-  and optional Android 12+ wallpaper blur (off by default).
+- **Multi-page home** (1–5 pages, optional infinite scroll, chosen home
+  page, page reorder/remove) + **two dock pages**, configurable grid
+  (3–6 × 4–8, wider on landscape/tablet/foldable), grid padding, wallpaper
+  dim and optional Android 12+ wallpaper blur (off by default). Pages
+  follow your finger with edge resistance; drag icons onto each other
+  to make folders, onto the dock, or hold at the screen edge to change
+  page. Edit mode jiggles; press/launch/folder animations with haptics
+  (all adjustable: full/reduced/off).
+- **One-tap presets** — Clean / Pro / Compact / Large change only the
+  look, never your apps or layout. **Settings search** jumps straight
+  to any setting.
 - **Themes** — light / dark / AMOLED / system-auto, accent colours +
   custom accent/background/text colours, system fonts, label size/bold/
   shadow, search-bar styles (pill/bar/minimal/hidden), dock styles
   (floating frosted/bar/minimal/hidden, labels), drawer grid/list,
   folder styles (preview/solid/outline).
 - **Icons** — original shapes (squircle, circle, rounded, square,
-  teardrop), **separate resize for home/dock/drawer/folder**, standard
+  teardrop, hexagon, diamond), wallpaper-dynamic accent colour, **separate resize for home/dock/drawer/folder**, standard
   icon-pack support (appfilter mapping, unmapped apps keep system icons),
   per-app custom icon and rename.
 - **Folders**, including **large folders** that show apps inside on the
   home screen; folder columns 3–5.
 - **Drawer** with tabs (All / Recent / Frequent / Groups / Hidden),
-  sort options, app library by category, and search across apps,
-  settings and actions, plus web search.
+  Suggested row, A–Z scrubber rail, sort options, solid/frosted/clear
+  background, app library by category, and instant ranked search
+  (prefix/initials/subsequence) across apps, settings and actions,
+  plus optional web search.
 - **Gestures** — swipe up/down/sideways, double-tap, pinch in/out,
   two-finger swipes, per-icon swipe-up app; each assignable (drawer,
   search, library, settings, edit, lock, shade, quick settings, recents,
