@@ -1,0 +1,1 @@
+Stability rebuild: hold empty home space for Aura GX6 settings hub (Desktop, Dock, Drawer, Folders, Look & feel, Gestures, Backup). Icons/app list load in background, drawer recycles cells, returning home no longer reloads/redraws, atomic saves, animated page swipes, edge-safe gestures. Layout/settings kept.

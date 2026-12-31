@@ -12,10 +12,10 @@ Created by **GeniusX6 (Adhip Pandey)**.
 
 _Display name: **Aura GX6**. The staged repo (`gx6-launcher`), package
 (`com.geniusx6.gx6launcher`), signer and release asset
-(`GX6-Launcher-v1.0.1.apk`) keep their original naming for simplicity and
+(`GX6-Launcher-v2.0.0.apk`) keep their original naming for simplicity and
 update continuity — there is no `aura-gx6` repo._
 
-## Features (v1.0)
+## Features (v2.0)
 
 - **Copy your old launcher layout** — first-run setup wizard copies your
   current home as close as Android allows: permitted favorites providers
@@ -31,7 +31,7 @@ update continuity — there is no `aura-gx6` repo._
 - **Themes** — light / dark / AMOLED / system-auto, accent colours +
   custom accent/background/text colours, system fonts, label size/bold/
   shadow, search-bar styles (pill/bar/minimal/hidden), dock styles
-  (floating/bar/minimal/hidden, labels, optional blur), drawer grid/list,
+  (floating frosted/bar/minimal/hidden, labels), drawer grid/list,
   folder styles (preview/solid/outline).
 - **Icons** — original shapes (squircle, circle, rounded, square,
   teardrop), **separate resize for home/dock/drawer/folder**, standard
@@ -59,6 +59,8 @@ update continuity — there is no `aura-gx6` repo._
   file; export, share, auto backup with rotating restore points and
   schedule (on-change/daily/weekly, checked on open — no background
   service). Format-1 backups still restore.
+- **Settings hub** — hold empty home space → ⚙ Aura GX6 settings: Desktop, Dock,
+  App drawer, Folders, Look & feel, Gestures, Widgets, Backup, Updates.
 - **Clean edit mode** — long-press menus, drag rearrange, remove badges.
 - **Default home** via Android's role request (Settings fallback),
   in-app updater from GitHub Releases with changelog/what's-new.
@@ -69,12 +71,15 @@ update continuity — there is no `aura-gx6` repo._
   including Android Go-class hardware.
 - **Tiny APK, zero heavy libraries** — native Kotlin, no AndroidX, no
   ad/analytics SDKs, no bundled fonts or icon packs.
-- **Low RAM** — icons are downsampled once to at most 144px and kept
-  in a bounded 96-entry LRU cache; no full-size icon bitmaps held.
+- **Low RAM** — icons are downsampled once to at most 192px and kept
+  in a byte-bounded (~12 MB) LRU bitmap cache loaded on background
+  threads with placeholders; the drawer/library recycle cells, returning
+  home never reloads or redraws everything, and layout saves are atomic
+  and off the UI thread (v2.0 stability rebuild).
 - **No background drain** — no always-on services, no polling. The
   clock card ticks only while the home screen is visible; the update
   check runs at most once a day when you open the launcher. The
-  no accessibility/notification services since v1.0.1.
+  No accessibility/notification services since v1.0.1.
 - **Smooth without heavy animation** — instant screen changes, no
   blur/shader effects, plain views the cheapest GPU can draw.
 - **Simple by default, pro when wanted** — a clean seeded home screen

@@ -2,6 +2,40 @@
 
 Created by **GeniusX6 (Adhip Pandey)**. Free and unlimited.
 
+## 2.0.0 — 31 Dec 2026
+
+Stability rebuild after real-device feedback ("unstable", settings hard
+to reach). Same package, signer, layout, settings, backup/restore,
+layout copy/import and safe mode — installs over 1.1.0.
+
+- **Hold empty home space → ⚙ Aura GX6 settings** (settings first in the
+  menu), plus a settings hub: Desktop, Dock, App drawer, Folders,
+  Look & feel, Gestures, Home & widgets, Cards, Backup & restore,
+  Copy old layout, Updates, Crash log, About. Backup paths: ⚙ in the
+  drawer and a settings row at the bottom of drawer/library.
+- Icons load/decode on background threads into a byte-bounded LRU bitmap
+  cache with placeholders; icon-pack parsing off the UI thread; cache
+  trims under memory pressure.
+- App list loads in the background with a disk cache; returning home no
+  longer reloads apps or rebuilds the screen. Installs/uninstalls are
+  picked up by a debounced package receiver; unchanged lists don't redraw.
+- Drawer, app library and folders recycle cells (chunked ListView rows)
+  instead of building a view + icon for every installed app; search is
+  debounced.
+- Layout saves are coalesced, atomic (tmp + rename) and off the UI
+  thread; auto backups run in the background.
+- Page swipes swap only the grid with a scroll effect (slide/fade/scale/
+  none); widgets are reused across redraws instead of recreated;
+  settings scroll position is preserved; screen transitions animate.
+- Gestures ignore screen-edge/gesture-bar starts so Samsung One UI
+  back/home gestures win; flings need a dominant direction; double-tap
+  and long-press only on empty space; per-icon swipe-up still wins.
+- Dock render-effect blur removed (it blurred the dock icons and cost
+  GPU); frosted translucent fill stays. Badges/contacts/calendar reading
+  remain off (Play Protect) with honest notes; dead provider code removed.
+- F-Droid flavour unchanged in spirit: updater/internet compiled out,
+  verified by a manual fdroid-flavour compile.
+
 ## 1.1.0 — 31 Dec 2026
 
 Professional home redesign after real-device feedback ("so bad layout").

@@ -60,7 +60,7 @@ data class LauncherState(
     var gridPaddingDp: Int = 16,
     var dockStyle: String = "floating",          // floating|bar|minimal|hidden
     var dockLabels: Boolean = false,
-    var dockBlur: Boolean = true,               // translucent/blurred dock (heavy-ish, off default)
+    var dockBlur: Boolean = false,              // frosted fill only; render-effect blur removed v2.0
     var drawerStyle: String = "grid",            // grid|list
     var drawerColumns: Int = 0,                  // 0 = follow home columns
     var drawerTabs: Boolean = true,
@@ -108,7 +108,8 @@ data class LauncherState(
     var backupSchedule: String = "on-change",    // on-change|daily|weekly|off (checked on open; no background service)
     var lastAutoBackup: Long = 0,
     var wizardDone: Boolean = false,
-    var designVersion: Int = 2 // 2 = v1.1 professional home layout
+    var scrollEffect: String = "slide", // slide|fade|scale|none (page change)
+    var designVersion: Int = 3 // 3 = v2.0 stability rebuild
 ) {
     fun folder(id: String): Folder? = folders.firstOrNull { it.id == id }
     fun capacity(): Int = columns * rows
@@ -119,6 +120,7 @@ object Core {
     val THEMES = listOf("system", "light", "dark", "amoled")
     val ACCENTS = listOf("red", "sky", "green", "violet", "amber", "pink", "custom")
     val FONTS = listOf("sans", "serif", "mono", "condensed")
+    val SCROLL_EFFECTS = listOf("slide", "fade", "scale", "none")
     val ACTIONS = listOf("none", "drawer", "search", "library", "settings", "edit", "lock",
         "shade", "quicksettings", "recents", "wallpaper", "widgets", "screenshot", "home")
     const val MAX_FOLDER_APPS = 48
@@ -158,7 +160,11 @@ object Core {
         if (s.pinchOutAction !in ACTIONS) s.pinchOutAction = "edit"
         if (s.twoFingerUpAction !in ACTIONS) s.twoFingerUpAction = "settings"
         if (s.twoFingerDownAction !in ACTIONS) s.twoFingerDownAction = "shade"
-        if (s.badgeStyle !in listOf("dot", "count", "off")) s.badgeStyle = "dot"
+        if (s.badgeStyle !in listOf("dot", "count", "off")) s.badgeStyle = "off"
+        // Badges/contacts/calendar reading stay OFF: notification access and
+        // READ_CONTACTS/READ_CALENDAR hard-block sideload installs (Play Protect).
+        s.badgeStyle = "off"; s.searchContacts = false
+        if (s.scrollEffect !in SCROLL_EFFECTS) s.scrollEffect = "slide"
         if (s.backupSchedule !in listOf("on-change", "daily", "weekly", "off")) s.backupSchedule = "on-change"
         s.widgetStackIndex = if (s.widgetIds.isEmpty()) 0 else s.widgetStackIndex.coerceIn(0, s.widgetIds.size - 1)
         for (item in s.home) item.page = item.page.coerceIn(0, s.pageCount - 1)
@@ -345,6 +351,7 @@ object Core {
         n("searchSettings", s.searchSettings); n("widgetStack", s.widgetStack)
         n("widgetStackIndex", s.widgetStackIndex); n("autoBackup", s.autoBackup)
         str("backupSchedule", s.backupSchedule); n("lastAutoBackup", s.lastAutoBackup)
+        str("scrollEffect", s.scrollEffect)
         sb.append(",\"home\":[").append(s.home.joinToString(",") {
             "{\"k\":${q(it.kind)},\"r\":${q(it.ref)},\"p\":${it.page}}" }).append("]")
         sb.append(",\"dock\":[").append(s.dock.joinToString(",") { q(it) }).append("]")
@@ -412,6 +419,7 @@ object Core {
         s.searchSettings = bool("searchSettings", true); s.widgetStack = bool("widgetStack", false)
         s.widgetStackIndex = int("widgetStackIndex", 0); s.autoBackup = bool("autoBackup", true)
         s.backupSchedule = str("backupSchedule", "on-change"); s.lastAutoBackup = long("lastAutoBackup", 0)
+        s.scrollEffect = str("scrollEffect", "slide")
         (root["home"] as? List<*>)?.forEach { item ->
             val m = item as? Map<*, *> ?: return@forEach
             val k = m["k"] as? String ?: return@forEach
@@ -591,7 +599,19 @@ object Core {
      *  professional defaults (clear wallpaper, normal icons/labels, slim
      *  dock/search) while keeping their apps, folders, pages and themes. */
     fun migrateDesign(s: LauncherState): Boolean {
-        if (s.designVersion >= 2) return false
+        if (s.designVersion >= 3) {
+            // v2.0 stability defaults even for already-migrated installs.
+            var changed = false
+            if (s.dockBlur) { s.dockBlur = false; changed = true }
+            if (s.badgeStyle != "off") { s.badgeStyle = "off"; changed = true }
+            if (s.searchContacts) { s.searchContacts = false; changed = true }
+            if (changed) clampState(s)
+            return changed
+        }
+        if (s.designVersion >= 2) {
+            s.designVersion = 3; s.dockBlur = false; s.badgeStyle = "off"
+            s.searchContacts = false; clampState(s); return true
+        }
         s.wallpaperDim = 0
         s.wallpaperBlur = false
         if (s.iconSizeDp !in 48..64) s.iconSizeDp = 58
@@ -599,10 +619,10 @@ object Core {
         s.labelSizeSp = 12; s.labelShadow = true
         s.gridPaddingDp = 16
         if (s.columns !in 4..5) s.columns = 4
-        s.dockStyle = "floating"; s.dockLabels = false; s.dockBlur = true
+        s.dockStyle = "floating"; s.dockLabels = false; s.dockBlur = false
         if (s.searchBarStyle == "bar") s.searchBarStyle = "pill"
         s.showBatteryCard = false
-        s.designVersion = 2
+        s.designVersion = 3
         clampState(s)
         return true
     }
@@ -618,6 +638,99 @@ object Core {
     }
     fun crashSummary(version: String, where: String, error: String): String =
         "Aura GX6 v" + version + " at " + where + ": " + error.take(300)
+
+
+    // ---- v2.0 stability: pure, JVM-testable performance logic ----
+
+    /** Bounded LRU cache by estimated bytes (icon bitmaps). Thread-safe. */
+    class ByteLruCache<V>(private val maxBytes: Long, private val sizeOf: (V) -> Long) {
+        private val map = LinkedHashMap<String, V>(64, 0.75f, true)
+        private var bytes = 0L
+        @Synchronized fun get(key: String): V? = map[key]
+        @Synchronized fun contains(key: String): Boolean = map.containsKey(key)
+        @Synchronized fun put(key: String, value: V) {
+            map.remove(key)?.let { bytes -= sizeOf(it) }
+            val cost = sizeOf(value).coerceAtLeast(1)
+            if (cost > maxBytes) return
+            map[key] = value; bytes += cost
+            val it = map.entries.iterator()
+            while (bytes > maxBytes && it.hasNext()) {
+                val e = it.next(); if (e.key == key) break
+                bytes -= sizeOf(e.value); it.remove()
+            }
+        }
+        @Synchronized fun removeMatching(predicate: (String) -> Boolean) {
+            val it = map.entries.iterator()
+            while (it.hasNext()) { val e = it.next()
+                if (predicate(e.key)) { bytes -= sizeOf(e.value); it.remove() } }
+        }
+        /** Keep roughly [fraction] of current bytes (low-memory trim). */
+        @Synchronized fun trimToFraction(fraction: Double) {
+            val target = (bytes * fraction.coerceIn(0.0, 1.0)).toLong()
+            val it = map.entries.iterator()
+            while (bytes > target && it.hasNext()) {
+                val e = it.next(); bytes -= sizeOf(e.value); it.remove()
+            }
+        }
+        @Synchronized fun clear() { map.clear(); bytes = 0 }
+        @Synchronized fun size(): Int = map.size
+        @Synchronized fun bytesUsed(): Long = bytes
+    }
+
+    enum class Fling { NONE, LEFT, RIGHT, UP, DOWN }
+
+    /** Classify a home-screen fling. Edge starts are rejected so the phone's
+     *  own back/home edge gestures (e.g. One UI) always win. Distances and
+     *  velocities are in px / px-per-second, thresholds supplied by caller. */
+    fun classifyFling(dx: Float, dy: Float, vx: Float, vy: Float, durationMs: Long,
+                      startX: Float, startY: Float, screenW: Int, screenH: Int,
+                      edgePx: Float, minDistPx: Float, minVelPx: Float): Fling {
+        if (durationMs > 650) return Fling.NONE
+        if (startX < edgePx || startX > screenW - edgePx) return Fling.NONE
+        if (startY > screenH - edgePx * 1.4f) return Fling.NONE // gesture bar zone
+        val adx = kotlin.math.abs(dx); val ady = kotlin.math.abs(dy)
+        return when {
+            adx > minDistPx && adx > ady * 1.6f && kotlin.math.abs(vx) > minVelPx ->
+                if (dx < 0) Fling.LEFT else Fling.RIGHT
+            ady > minDistPx && ady > adx * 1.6f && kotlin.math.abs(vy) > minVelPx ->
+                if (dy < 0) Fling.UP else Fling.DOWN
+            else -> Fling.NONE
+        }
+    }
+
+    /** Next page index honouring infinite scroll; -1 means "past the end"
+     *  (caller may open the app library when swiping past the last page). */
+    fun nextPage(current: Int, delta: Int, pageCount: Int, infinite: Boolean): Int {
+        val next = current + delta
+        return when {
+            next in 0 until pageCount -> next
+            infinite -> ((next % pageCount) + pageCount) % pageCount
+            delta > 0 -> -1
+            else -> 0
+        }
+    }
+
+    /** Stable signature of the installed-app list: resume/package events
+     *  compare this and skip re-rendering when nothing actually changed. */
+    fun appSignature(keys: List<String>, labels: List<String>): Int {
+        var h = keys.size * 31 + labels.size
+        for (i in keys.indices) { h = h * 31 + keys[i].hashCode(); h = h * 31 + (labels.getOrNull(i)?.hashCode() ?: 0) }
+        return h
+    }
+
+    /** Chunk a flat list into recycled-grid rows of [columns] cells. */
+    fun <T> chunkRows(items: List<T>, columns: Int): List<List<T>> =
+        if (columns <= 1) items.map { listOf(it) } else items.chunked(columns)
+
+    /** Coalesces rapid saves: only the newest sequence may write. */
+    class SaveCoalescer {
+        private var seq = 0L; private var written = 0L
+        @Synchronized fun next(): Long = ++seq
+        @Synchronized fun shouldWrite(candidate: Long): Boolean =
+            candidate == seq && candidate > written
+        @Synchronized fun markWritten(candidate: Long) { if (candidate > written) written = candidate }
+        @Synchronized fun pending(): Boolean = seq > written
+    }
 
     private fun q(v: String): String {
         val sb = StringBuilder("\"")

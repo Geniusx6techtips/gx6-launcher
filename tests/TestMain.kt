@@ -172,7 +172,70 @@ fun main() {
         old.columns == 4 && old.labelSizeSp == 12 && old.dockStyle == "floating" && !old.dockLabels)
     check("v1.1 migration keeps layout", old.home.size == 1 && old.dock == mutableListOf("b/.B"))
     val migBack = Core.fromJson(Core.toJson(old))
-    check("v1.1 designVersion round-trip", migBack != null && migBack.designVersion == 2 && migBack.wallpaperDim == 0)
+    check("v1.1 designVersion round-trip", migBack != null && migBack.designVersion == 3 && migBack.wallpaperDim == 0)
+
+    // v2.0 stability: byte LRU icon cache
+    val cache = Core.ByteLruCache<Int>(100) { it.toLong() }
+    cache.put("a", 40); cache.put("b", 40); cache.put("c", 40)
+    check("lru evicts oldest by bytes", cache.get("a") == null && cache.get("c") == 40 && cache.bytesUsed() <= 100)
+    cache.get("b"); cache.put("d", 40)
+    check("lru access refreshes order", cache.get("b") == 40 && cache.get("c") == null)
+    cache.put("huge", 500)
+    check("lru rejects oversized", cache.get("huge") == null)
+    cache.trimToFraction(0.5)
+    check("lru trim halves", cache.bytesUsed() <= 50)
+    cache.put("com.x/.A|pack", 10); cache.removeMatching { it.startsWith("com.x/") }
+    check("lru removeMatching package", cache.get("com.x/.A|pack") == null)
+
+    // v2.0 gestures: edge-safe fling classification
+    fun fling(dx: Float, dy: Float, sx: Float = 540f, sy: Float = 1000f, dur: Long = 200) =
+        Core.classifyFling(dx, dy, dx * 4, dy * 4, dur, sx, sy, 1080, 2400, 70f, 150f, 1100f)
+    check("fling left page", fling(-300f, 20f) == Core.Fling.LEFT)
+    check("fling right page", fling(300f, -20f) == Core.Fling.RIGHT)
+    check("fling up drawer", fling(10f, -320f) == Core.Fling.UP)
+    check("fling down search", fling(-10f, 320f) == Core.Fling.DOWN)
+    check("fling edge start ignored (One UI back)", fling(300f, 0f, sx = 20f) == Core.Fling.NONE)
+    check("fling gesture-bar start ignored", fling(0f, -320f, sy = 2350f) == Core.Fling.NONE)
+    check("fling diagonal rejected", fling(-220f, -220f) == Core.Fling.NONE)
+    check("fling slow drag rejected", fling(-300f, 0f, dur = 900) == Core.Fling.NONE)
+    check("fling short rejected", fling(-80f, 0f) == Core.Fling.NONE)
+
+    // v2.0 paging / infinite / past-end library
+    check("nextPage normal", Core.nextPage(0, 1, 3, false) == 1)
+    check("nextPage past end = library", Core.nextPage(2, 1, 3, false) == -1)
+    check("nextPage infinite wraps", Core.nextPage(2, 1, 3, true) == 0 && Core.nextPage(0, -1, 3, true) == 2)
+    check("nextPage before first stays", Core.nextPage(0, -1, 3, false) == 0)
+
+    // v2.0 app signature diff (resume skip-render)
+    check("app signature stable", Core.appSignature(listOf("a/.A"), listOf("A")) ==
+        Core.appSignature(listOf("a/.A"), listOf("A")))
+    check("app signature detects install", Core.appSignature(listOf("a/.A"), listOf("A")) !=
+        Core.appSignature(listOf("a/.A", "b/.B"), listOf("A", "B")))
+    check("app signature detects rename", Core.appSignature(listOf("a/.A"), listOf("A")) !=
+        Core.appSignature(listOf("a/.A"), listOf("A2")))
+
+    // v2.0 recycled drawer rows + save coalescing
+    check("chunkRows", Core.chunkRows((1..10).toList(), 4).map { it.size } == listOf(4, 4, 2))
+    check("chunkRows single", Core.chunkRows(listOf(1, 2), 1) == listOf(listOf(1), listOf(2)))
+    val coal = Core.SaveCoalescer()
+    val s1 = coal.next(); val s2 = coal.next()
+    check("save coalescer only newest writes", !coal.shouldWrite(s1) && coal.shouldWrite(s2) && coal.pending())
+    coal.markWritten(s2)
+    check("save coalescer done", !coal.pending() && !coal.shouldWrite(s2))
+
+    // v2.0 migration: stability defaults, layout kept, scroll effect persists
+    val v11 = LauncherState(designVersion = 2, dockBlur = true, badgeStyle = "count",
+        searchContacts = true, scrollEffect = "fade")
+    Core.addToHome(v11, "a/.A")
+    check("v2 migration runs", Core.migrateDesign(v11) && v11.designVersion == 3)
+    check("v2 migration stability defaults", !v11.dockBlur && v11.badgeStyle == "off" && !v11.searchContacts)
+    check("v2 migration keeps layout+effect", v11.home.size == 1 && v11.scrollEffect == "fade")
+    check("v2 migration once", !Core.migrateDesign(v11))
+    val v2back = Core.fromJson(Core.toJson(v11))
+    check("v2 scrollEffect round-trip", v2back != null && v2back.scrollEffect == "fade" && v2back.designVersion == 3)
+    val badEffect = LauncherState(scrollEffect = "spin")
+    Core.clampState(badEffect)
+    check("scrollEffect clamped", badEffect.scrollEffect == "slide" && badEffect.badgeStyle == "off")
 
     println("RESULT passed=$passed failed=$failed")
     if (failed > 0) kotlin.system.exitProcess(1)
