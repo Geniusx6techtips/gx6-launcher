@@ -69,8 +69,6 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,7 +125,8 @@ class MainActivity : Activity() {
     private var safeReason = ""
 
     private var pendingWidgetId = -1
-    private val handler = Handler(Looper.getMainLooper())
+    // internal (not private): the flavour Updater.kt extensions use it.
+    internal val handler = Handler(Looper.getMainLooper())
     private var clockTick: Runnable? = null
 
     // GX design tokens (gx-design-system/DESIGN.md), light + dark.
@@ -225,7 +224,9 @@ class MainActivity : Activity() {
         render()
         try { maybeAutoBackup() } catch (t: Throwable) { logCrash("autoBackup", t) }
         // Quiet update check at most once a day, never in safe mode.
-        if (!safeMode) try {
+        // F-Droid flavour: SELF_UPDATE_ENABLED is false and the updater
+        // is a no-network stub, so this never runs there.
+        if (!safeMode && BuildConfig.SELF_UPDATE_ENABLED) try {
             val prefs = getSharedPreferences("gx6launcher", MODE_PRIVATE)
             if (System.currentTimeMillis() - prefs.getLong("lastUpdateCheck", 0) > 24 * 3600_000L) {
                 prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
@@ -516,7 +517,8 @@ class MainActivity : Activity() {
         } catch (e: Exception) { toast("Could not open ${entry.label}") }
     }
 
-    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    // internal (not private): flavour Updater.kt extensions use it.
+    internal fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     // ---------- small view helpers (48dp targets, a11y labels) ----------
     private fun roundedBg(fill: Int, radiusDp: Int = 16, stroke: Int? = null): GradientDrawable =
@@ -2155,7 +2157,12 @@ class MainActivity : Activity() {
 
         val updateCard = card()
         updateCard.addView(text("UPDATES", 13f, cSub, true))
-        updateCard.addView(text("Updates come from GitHub Releases ($REPO). Free forever — no ads, no account, no tracking.", 14f, cSub))
+        updateCard.addView(text(
+            if (BuildConfig.SELF_UPDATE_ENABLED)
+                "Updates come from GitHub Releases ($REPO). Free forever — no ads, no account, no tracking."
+            else
+                "Updates come from F-Droid. This build has no self-updater and no internet permission. Free forever — no ads, no account, no tracking.",
+            14f, cSub))
         updateCard.addView(spacer(8))
         updateCard.addView(row(
             button("Check for updates", primary = true) { checkForUpdates(manual = true) },
@@ -2724,88 +2731,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- updater (GitHub Releases) ----------
-    private fun checkForUpdates(manual: Boolean) {
-        Thread {
-            var message: String? = null
-            var release: ReleaseInfo? = null
-            try {
-                val conn = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.setRequestProperty("User-Agent", "GX6-Launcher/$VERSION")
-                conn.connectTimeout = 8000; conn.readTimeout = 8000
-                if (conn.responseCode == 404) message = "No releases published yet for Aura GX6. You are on v$VERSION."
-                else if (conn.responseCode != 200) message = "Update check failed (HTTP ${conn.responseCode}). Try again later."
-                else {
-                    val body = conn.inputStream.bufferedReader().readText()
-                    release = UpdateLogic.parseRelease(body)
-                    if (release == null) message = "Update check failed — could not read the release info."
-                }
-                conn.disconnect()
-            } catch (e: Exception) {
-                message = "Update check failed — no connection? (${e.message})"
-            }
-            handler.post {
-                if (isFinishing || isDestroyed) return@post
-                val rel = release
-                when {
-                    rel != null && UpdateLogic.isNewer(rel.version, VERSION) -> showUpdateDialog(rel)
-                    rel != null -> if (manual) AlertDialog.Builder(this)
-                        .setTitle("You are up to date")
-                        .setMessage("Aura GX6 v$VERSION is the latest release.")
-                        .setPositiveButton("OK", null).show()
-                    manual && message != null -> AlertDialog.Builder(this)
-                        .setTitle("Check for updates").setMessage(message)
-                        .setPositiveButton("OK", null).show()
-                }
-            }
-        }.start()
-    }
-
-    private fun showUpdateDialog(rel: ReleaseInfo) {
-        val notes = UpdateLogic.notesSummary(rel.notes)
-        AlertDialog.Builder(this)
-            .setTitle("Update available: v${rel.version}")
-            .setMessage("You have v$VERSION." + if (notes.isNotBlank()) "\n\n$notes" else "")
-            .setPositiveButton(if (rel.apk != null) "Download & install" else "Open releases") { _, _ ->
-                if (rel.apk != null) downloadAndInstall(rel) else openReleasesPage()
-            }
-            .setNegativeButton("Later", null)
-            .show()
-    }
-
-    private fun openReleasesPage() {
-        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$REPO/releases")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        catch (e: Exception) { toast("Open github.com/$REPO/releases") }
-    }
-
-    private fun downloadAndInstall(rel: ReleaseInfo) {
-        val apk = rel.apk ?: return
-        toast("Downloading v${rel.version}…")
-        Thread {
-            try {
-                val dir = File(cacheDir, "updates").apply { mkdirs() }
-                val file = File(dir, apk.name)
-                val conn = URL(apk.downloadUrl).openConnection() as HttpURLConnection
-                conn.setRequestProperty("User-Agent", "GX6-Launcher/$VERSION")
-                conn.connectTimeout = 10000; conn.readTimeout = 30000
-                conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
-                conn.disconnect()
-                handler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(ApkProvider.uriFor(file), "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(intent)
-                    } catch (e: Exception) {
-                        toast("Downloaded, but install could not start. Allow “Install unknown apps” for Aura GX6, or get it from GitHub Releases.")
-                    }
-                }
-            } catch (e: Exception) {
-                handler.post { toast("Download failed: ${e.message}") }
-            }
-        }.start()
-    }
+    // Updater lives in the flavour source sets: src/github/.../Updater.kt
+    // (real GitHub-Releases updater) and src/fdroid/.../Updater.kt
+    // (no-network stub). Shared code only calls checkForUpdates().
 }

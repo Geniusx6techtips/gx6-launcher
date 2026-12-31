@@ -126,8 +126,16 @@ messages, contacts or calendar.
 
 ## Build
 
-`./build-apk.sh` builds debug + release-signed APKs with no Gradle or
-Android Studio needed (JDK 17, Kotlin compiler, Android SDK 34).
+Two distribution flavours, same app: `github` (in-app updater from
+GitHub Releases) and `fdroid` (updater compiled out — no network code,
+no INTERNET/ACCESS_NETWORK_STATE/REQUEST_INSTALL_PACKAGES permissions;
+updates come from F-Droid). `./gradlew assembleFdroidRelease` builds
+the F-Droid flavour; Fastlane metadata is in
+`fastlane/metadata/android/en-US/`.
+
+`./build-apk.sh` builds the `github` flavour (debug + release-signed
+APKs) with no Gradle or Android Studio needed (JDK 17, Kotlin
+compiler, Android SDK 34).
 `./run-tests.sh` runs the JVM logic tests. No third-party app
 libraries; the Kotlin standard library (Apache-2.0) is bundled — see
 `THIRD-PARTY-LICENSES.md`. The icon is original code-drawn artwork:

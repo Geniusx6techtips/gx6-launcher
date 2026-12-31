@@ -40,7 +40,25 @@ sed 's|<manifest |<manifest package="com.geniusx6.gx6launcher" |' \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$WORK/res.zip"
 
 echo "== kotlin =="
-find app/src/main/java "$WORK/gen" -name '*.kt' -o -name '*.java' > "$WORK/sources.txt"
+# Manual build is the "github" flavour (updater on). Generate the
+# BuildConfig the Gradle build would generate, and compile the
+# github-flavour updater sources alongside main. The "fdroid" flavour
+# (src/fdroid stub + manifest overlay, no network code) is built by
+# Gradle/F-Droid: ./gradlew assembleFdroidRelease
+mkdir -p "$WORK/gen/com/geniusx6/gx6launcher"
+cat > "$WORK/gen/com/geniusx6/gx6launcher/BuildConfig.java" <<EOF
+package com.geniusx6.gx6launcher;
+public final class BuildConfig {
+    public static final boolean DEBUG = false;
+    public static final String APPLICATION_ID = "com.geniusx6.gx6launcher";
+    public static final String BUILD_TYPE = "release";
+    public static final String FLAVOR = "github";
+    public static final int VERSION_CODE = $VERSION_CODE;
+    public static final String VERSION_NAME = "$VERSION_NAME";
+    public static final boolean SELF_UPDATE_ENABLED = true;
+}
+EOF
+find app/src/main/java app/src/github/java "$WORK/gen" -name '*.kt' -o -name '*.java' > "$WORK/sources.txt"
 "$KOTLINC" @"$WORK/sources.txt" -cp "$ANDROID_JAR" -d "$WORK/classes.jar"
 
 echo "== dex =="

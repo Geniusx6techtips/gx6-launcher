@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aura GX6 — F-Droid flavour manifest overlay.
+     The F-Droid build has no self-updater and no network code
+     (src/fdroid Updater stub), so INTERNET, ACCESS_NETWORK_STATE and
+     REQUEST_INSTALL_PACKAGES are removed entirely. Updates come from
+     F-Droid. The ApkProvider stays: it also serves shared backup and
+     crash-log files, is not exported, and needs no permission.
+     Copyright (c) 2026 GeniusX6 (Adhip Pandey) — free, unlimited, MIT. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+</manifest>

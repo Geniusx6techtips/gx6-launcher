@@ -1,0 +1,1 @@
+Crash fix: safe-mode fallback home if anything fails to draw, crash log in Settings (view/share), every optional startup feature guarded (cards, widgets, icons, dock, dialogs), corrupt layout data sanitised instead of closing the launcher. Installs over 1.0.1, layout stays.

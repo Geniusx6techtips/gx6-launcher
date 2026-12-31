@@ -14,6 +14,24 @@ android {
         versionCode = 4
         versionName = "1.1.0"
     }
+    // Two distribution flavours, same app:
+    //  - github: in-app updater (checks GitHub Releases, downloads APK)
+    //  - fdroid: updater compiled out (src/fdroid stub, no network code),
+    //    INTERNET + ACCESS_NETWORK_STATE + REQUEST_INSTALL_PACKAGES
+    //    removed in the fdroid manifest overlay; updates come from
+    //    F-Droid itself. This is the flavour F-Droid builds.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
+        }
+        create("fdroid") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
+        }
+    }
+    buildFeatures { buildConfig = true }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
